@@ -273,7 +273,9 @@ export default function EditDailyCollectionModal({
 
           {/* Net Cash Disbursed Preview */}
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
-            <span className="text-slate-600 font-medium">Net Cash Given to Customer:</span>
+            <span className="text-slate-600 font-medium">
+              {t('editDailyCollection.netCashGiven', 'Net Cash Given to Customer')}:
+            </span>
             <span className="font-bold font-mono text-emerald-700 text-sm">
               {formatINR(effectiveNetDisbursed)}
             </span>

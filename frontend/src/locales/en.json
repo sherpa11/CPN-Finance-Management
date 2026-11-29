@@ -579,7 +579,8 @@
     "saving": "Saving...",
     "cancel": "Cancel",
     "updateSuccess": "Loan updated successfully!",
-    "editAction": "Edit Loan"
+    "editAction": "Edit Loan",
+    "customUpfront": "Custom Upfront"
   },
   "editDailyCollection": {
     "modalTitle": "Edit Daily Collection Account",
@@ -603,6 +604,7 @@
     "saving": "Saving...",
     "cancel": "Cancel",
     "updateSuccess": "Daily collection account updated successfully!",
-    "editAction": "Edit Account"
+    "editAction": "Edit Account",
+    "netCashGiven": "Net Cash Given to Customer"
   }
 }

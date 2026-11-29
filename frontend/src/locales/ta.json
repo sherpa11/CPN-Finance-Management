@@ -579,7 +579,8 @@
     "saving": "சேமிக்கப்படுகிறது...",
     "cancel": "ரத்து செய்",
     "updateSuccess": "கடன் விவரங்கள் வெற்றிகரமாக திருத்தப்பட்டன!",
-    "editAction": "கடன் திருத்து (Edit)"
+    "editAction": "கடன் திருத்து (Edit)",
+    "customUpfront": "தனிப்பயன் முன் கழிவு வட்டி"
   },
   "editDailyCollection": {
     "modalTitle": "தினசரி வசூல் கணக்கை திருத்து (Edit Daily Collection)",
@@ -603,6 +604,7 @@
     "saving": "சேமிக்கப்படுகிறது...",
     "cancel": "ரத்து செய்",
     "updateSuccess": "தினசரி வசூல் கணக்கு வெற்றிகரமாக திருத்தப்பட்டது!",
-    "editAction": "கணக்கை திருத்து (Edit)"
+    "editAction": "கணக்கை திருத்து (Edit)",
+    "netCashGiven": "வாடிக்கையாளருக்கு வழங்கப்பட்ட நிகர பணம்"
   }
 }

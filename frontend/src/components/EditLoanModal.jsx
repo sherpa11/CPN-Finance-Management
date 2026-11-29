@@ -317,7 +317,7 @@ export default function EditLoanModal({
                   }}
                   className="rounded text-blue-600 focus:ring-blue-500"
                 />
-                <span className="text-[11px] font-medium">Custom Upfront</span>
+                <span className="text-[11px] font-medium">{t('editLoan.customUpfront', 'Custom Upfront')}</span>
               </label>
             </div>
 
