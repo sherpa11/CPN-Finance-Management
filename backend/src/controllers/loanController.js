@@ -813,6 +813,196 @@ const amendInterestRate = async (req, res, next) => {
 };
 
 /**
+ * Update / Edit Loan Account details (Monthly Finance & Daily Finance)
+ */
+const updateLoan = async (req, res, next) => {
+  try {
+    const loan = await Loan.findById(req.params.id);
+    if (!loan) {
+      return res.status(404).json({ success: false, message: 'Loan account not found' });
+    }
+
+    if (loan.status === 'CANCELLED' || loan.status === 'REVERSED') {
+      return res.status(400).json({ success: false, message: 'Cannot edit cancelled or reversed loan accounts.' });
+    }
+
+    const previousState = loan.toObject();
+
+    const {
+      customerId,
+      startDate,
+      dueDate,
+      principalAmount,
+      interestRatePercent,
+      upfrontInterestAmount,
+      renewalInterestAmount,
+      renewalCount,
+      overduePenaltyRate,
+      status,
+      remarks,
+      historicalReference,
+    } = req.body;
+
+    // 1. Customer reassignment
+    let oldCustomer = null;
+    let newCustomer = null;
+    if (customerId && customerId.toString() !== loan.customerId.toString()) {
+      newCustomer = await Customer.findById(customerId);
+      if (!newCustomer) {
+        return res.status(404).json({ success: false, message: 'Selected customer not found' });
+      }
+      oldCustomer = await Customer.findById(loan.customerId);
+      if (oldCustomer) {
+        oldCustomer.activeLoansCount = Math.max(0, (oldCustomer.activeLoansCount || 1) - 1);
+        oldCustomer.totalLentPaise = Math.max(0, (oldCustomer.totalLentPaise || 0) - loan.principalPaise);
+        oldCustomer.outstandingPrincipalPaise = Math.max(0, (oldCustomer.outstandingPrincipalPaise || 0) - loan.outstandingPrincipalPaise);
+        await oldCustomer.save();
+      }
+      newCustomer.activeLoansCount = (newCustomer.activeLoansCount || 0) + 1;
+      newCustomer.totalLentPaise = (newCustomer.totalLentPaise || 0) + loan.principalPaise;
+      newCustomer.outstandingPrincipalPaise = (newCustomer.outstandingPrincipalPaise || 0) + loan.outstandingPrincipalPaise;
+      await newCustomer.save();
+
+      loan.customerId = newCustomer._id;
+      loan.customerCode = newCustomer.customerId;
+      loan.customerName = newCustomer.name;
+      loan.customerMobile = newCustomer.mobileNumber;
+
+      // Update associated collections & transactions
+      await Collection.updateMany(
+        { loanId: loan._id },
+        { customerId: newCustomer._id, customerCode: newCustomer.customerId, customerName: newCustomer.name }
+      );
+      await Transaction.updateMany(
+        { loanId: loan._id },
+        { customerId: newCustomer._id }
+      );
+    }
+
+    // 2. Dates
+    if (startDate) {
+      loan.startDate = new Date(startDate);
+      if (loan.renewalCount === 0 || !loan.currentPeriodStartDate) {
+        loan.currentPeriodStartDate = new Date(startDate);
+      }
+    }
+    if (dueDate) {
+      loan.dueDate = new Date(dueDate);
+    }
+
+    // 3. Gross Principal
+    let principalDiff = 0;
+    if (principalAmount !== undefined && principalAmount !== '' && !isNaN(principalAmount)) {
+      const newGrossPaise = toPaise(principalAmount);
+      if (newGrossPaise <= 0) {
+        return res.status(400).json({ success: false, message: 'Principal amount must be greater than zero.' });
+      }
+      principalDiff = newGrossPaise - loan.principalPaise;
+      loan.principalPaise = newGrossPaise;
+      loan.grossPrincipalPaise = newGrossPaise;
+      loan.outstandingPrincipalPaise = Math.max(0, (loan.outstandingPrincipalPaise || 0) + principalDiff);
+
+      const targetCust = newCustomer || (await Customer.findById(loan.customerId));
+      if (targetCust) {
+        targetCust.totalLentPaise = Math.max(0, (targetCust.totalLentPaise || 0) + principalDiff);
+        targetCust.outstandingPrincipalPaise = Math.max(0, (targetCust.outstandingPrincipalPaise || 0) + principalDiff);
+        await targetCust.save();
+      }
+    }
+
+    // 4. Interest Rate
+    if (interestRatePercent !== undefined && interestRatePercent !== '' && !isNaN(interestRatePercent)) {
+      const rateNum = Number(interestRatePercent);
+      if (rateNum < 0) {
+        return res.status(400).json({ success: false, message: 'Interest rate cannot be negative.' });
+      }
+      loan.interestRatePercent = rateNum;
+    }
+
+    // 5. Upfront Interest Amount
+    if (upfrontInterestAmount !== undefined && upfrontInterestAmount !== '' && !isNaN(upfrontInterestAmount)) {
+      const newUpfrontPaise = toPaise(upfrontInterestAmount);
+      loan.upfrontInterestPaise = newUpfrontPaise;
+      loan.netDisbursementPaise = Math.max(0, (loan.grossPrincipalPaise || loan.principalPaise) - newUpfrontPaise);
+
+      // Update linked upfront collection if exists
+      const upfrontCol = await Collection.findOne({
+        $or: [
+          ...(loan.upfrontCollectionId ? [{ _id: loan.upfrontCollectionId }] : []),
+          { loanId: loan._id, isUpfrontInterest: true },
+          { loanCode: loan.loanId, isUpfrontInterest: true },
+        ],
+      });
+      if (upfrontCol) {
+        upfrontCol.totalAmountPaise = newUpfrontPaise;
+        upfrontCol.interestAllocationPaise = newUpfrontPaise;
+        await upfrontCol.save();
+
+        await Transaction.updateOne(
+          { collectionId: upfrontCol._id },
+          { interestCreditPaise: newUpfrontPaise }
+        );
+      }
+    } else if (principalDiff !== 0) {
+      loan.netDisbursementPaise = Math.max(0, (loan.grossPrincipalPaise || loan.principalPaise) - (loan.upfrontInterestPaise || 0));
+    }
+
+    // 6. Renewal Interest Amount
+    if (renewalInterestAmount !== undefined && renewalInterestAmount !== '' && !isNaN(renewalInterestAmount)) {
+      loan.renewalInterestPaise = toPaise(renewalInterestAmount);
+    } else if (loan.interestRatePercent > 0 && (loan.grossPrincipalPaise || loan.principalPaise) > 0) {
+      loan.renewalInterestPaise = Math.round(((loan.grossPrincipalPaise || loan.principalPaise) * loan.interestRatePercent) / 100);
+    }
+
+    // 7. Overdue Penalty Rate
+    if (overduePenaltyRate !== undefined && overduePenaltyRate !== '' && !isNaN(overduePenaltyRate)) {
+      loan.overduePenaltyRate = Number(overduePenaltyRate);
+    }
+
+    // 8. Renewal Count (for legacy/imported loans)
+    if (renewalCount !== undefined && renewalCount !== '' && !isNaN(renewalCount)) {
+      loan.renewalCount = Math.max(0, parseInt(renewalCount, 10));
+    }
+
+    // 9. Status
+    if (status && ['ACTIVE', 'SETTLED', 'OVERDUE', 'CLOSED'].includes(status)) {
+      loan.status = status;
+      if (status === 'SETTLED' && !loan.settledDate) {
+        loan.settledDate = new Date();
+      }
+    }
+
+    // 10. Remarks and Ledger reference
+    if (remarks !== undefined) loan.remarks = remarks.trim();
+    if (historicalReference !== undefined) loan.historicalReference = historicalReference.trim();
+
+    await loan.save();
+
+    invalidateDashboardCache();
+    evaluateDueNotifications().catch((err) => console.error('Notification evaluation error after loan edit:', err));
+
+    await logAuditEvent({
+      action: 'UPDATE_LOAN',
+      entityType: 'LOAN',
+      entityId: loan._id,
+      performedBy: req.user?.username || 'admin',
+      ipAddress: req.ip,
+      previousState,
+      newState: loan.toObject(),
+      details: `Updated ${loan.vattiType} loan ${loan.loanId} for ${loan.customerName}`,
+    });
+
+    res.json({
+      success: true,
+      message: 'Loan details updated successfully.',
+      loan,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * Reverse / Cancel Loan Account and its Linked Upfront Collection
  */
 const reverseLoan = async (req, res, next) => {
@@ -1509,4 +1699,5 @@ module.exports = {
   reverseLoan,
   deleteLoan,
   renewLoan,
+  updateLoan,
 };

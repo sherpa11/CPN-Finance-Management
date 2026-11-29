@@ -24,10 +24,12 @@ import {
   Phone,
   RefreshCw,
   Layers,
+  Edit2,
 } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
 import SearchableCustomerSelect from '../components/SearchableCustomerSelect';
 import ExistingLoanModal from '../components/ExistingLoanModal';
+import EditLoanModal from '../components/EditLoanModal';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -100,6 +102,9 @@ export default function DailyFinance({ onNavigate, preselectedCustomer }) {
 
   // Legacy / Existing Loan Modal State
   const [isLegacyModalOpen, setIsLegacyModalOpen] = useState(false);
+
+  // Edit Loan Modal State
+  const [editModalLoan, setEditModalLoan] = useState(null);
 
   // Synchronize Due Date when Start Date or Duration Days changes
   useEffect(() => {
@@ -716,6 +721,13 @@ export default function DailyFinance({ onNavigate, preselectedCustomer }) {
                             >
                               <Eye className="w-4 h-4" />
                             </button>
+                            <button
+                              onClick={() => setEditModalLoan(loan)}
+                              className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded transition-colors cursor-pointer"
+                              title={t('dailyFinance.editBtn', 'Edit Loan')}
+                            >
+                              <Edit2 className="w-4 h-4 text-amber-600" />
+                            </button>
 
                             {loan.status !== 'SETTLED' && outstanding > 0 && (
                               <>
@@ -1153,6 +1165,18 @@ export default function DailyFinance({ onNavigate, preselectedCustomer }) {
                 </h3>
               </div>
               <div className="flex items-center space-x-2">
+                <button
+                  onClick={() => {
+                    const loanToEdit = selectedLoanForDetails;
+                    setSelectedLoanForDetails(null);
+                    setEditModalLoan(loanToEdit);
+                  }}
+                  className="flex items-center space-x-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-slate-950 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  title="Edit Loan Details"
+                >
+                  <Edit2 className="w-4 h-4" />
+                  <span>{t('dailyFinance.editBtn', 'Edit')}</span>
+                </button>
                 <button
                   onClick={() => window.print()}
                   className="flex items-center space-x-1 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
@@ -1796,6 +1820,17 @@ export default function DailyFinance({ onNavigate, preselectedCustomer }) {
           setFormSuccess(`Existing Daily Finance loan ${newLoan.loanId} imported successfully!`);
           fetchDailyLoans();
           setActiveTab('roster');
+        }}
+      />
+
+      {/* Edit Loan Modal */}
+      <EditLoanModal
+        isOpen={!!editModalLoan}
+        onClose={() => setEditModalLoan(null)}
+        loan={editModalLoan}
+        customers={customers}
+        onSuccess={() => {
+          fetchDailyLoans();
         }}
       />
     </div>

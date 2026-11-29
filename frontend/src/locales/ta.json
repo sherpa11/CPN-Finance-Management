@@ -207,7 +207,8 @@
     "periodCount": "தவணை #{count}",
     "noLoansFound": "மாத வட்டி கடன்கள் எதுவும் காணப்படவில்லை.",
     "disburseModalTitle": "மாத வட்டி கடன் வழங்கல்",
-    "disburseModalSubtitle": "முன் வட்டி பிடித்தம்: வாடிக்கையாளர் ஆரம்ப வட்டியை முன்பே செலுத்துவார், பின்னர் முழு அசலை திருப்பிச் செலுத்துவார்."
+    "disburseModalSubtitle": "முன் வட்டி பிடித்தம்: வாடிக்கையாளர் ஆரம்ப வட்டியை முன்பே செலுத்துவார், பின்னர் முழு அசலை திருப்பிச் செலுத்துவார்.",
+    "editBtn": "திருத்து"
   },
   "dailyFinance": {
     "title": "தினசரி வட்டி (10-நாள் புதுப்பிப்பு கடன்)",
@@ -235,7 +236,8 @@
     "actions": "செயல்கள்",
     "renewBtn": "புதுப்பி (வட்டி வசூல்)",
     "disburseModalTitle": "தினசரி வட்டி கடன் வழங்கல்",
-    "disburseModalSubtitle": "10-நாள் சுழற்சி வட்டி பிடித்தம். கடன் கணக்கை முடிக்கும் போது அசல் திருப்பிச் செலுத்தப்படும்."
+    "disburseModalSubtitle": "10-நாள் சுழற்சி வட்டி பிடித்தம். கடன் கணக்கை முடிக்கும் போது அசல் திருப்பிச் செலுத்தப்படும்.",
+    "editBtn": "திருத்து"
   },
   "dailyCollection": {
     "title": "தினசரி வசூல் மேலாண்மை (Daily Collection)",
@@ -273,7 +275,8 @@
     "markCollectionTitle": "தினசரி வசூல் பதிவு",
     "markPaidBtn": "செலுத்தியதாகப் பதிவு செய்",
     "markPartialBtn": "பகுதித் தொகை பதிவு செய்",
-    "markMissedBtn": "தவறியதாகக் குறி"
+    "markMissedBtn": "தவறியதாகக் குறி",
+    "editAccountBtn": "கணக்கை திருத்து"
   },
   "collections": {
     "title": "வசூல் & ரசீது மேலாண்மை",
@@ -547,5 +550,59 @@
     "signInBtn": "உள்நுழையவும்",
     "signingIn": "சரிபார்க்கிறது...",
     "securePortal": "அங்கீகரிக்கப்பட்ட நபர்களுக்கு மட்டும் · 256-Bit மறைகுறியாக்கப்பட்ட நிதி தளம்"
+  },
+  "editLoan": {
+    "modalTitleMonthly": "மாத வட்டி கடனை திருத்து (Edit Monthly Loan)",
+    "modalTitleDaily": "தினசரி வட்டி கடனை திருத்து (Edit Daily Loan)",
+    "badge": "கடன் விவரம் திருத்தம்",
+    "subtitle": "கடன் தொகை, வட்டி விகிதம், தொடக்க தேதி மற்றும் வாடிக்கையாளர் விவரங்களை மாற்றவும்.",
+    "borrower": "வாடிக்கையாளர் (Borrower)",
+    "disbursementDate": "அசல் வழங்கிய தேதி (Disbursement Date)",
+    "dueDate": "தவணை தேதி (Due Date)",
+    "grossPrincipal": "அசல் தொகை (Gross Principal ₹)",
+    "interestRateMonthly": "வட்டி விகிதம் (% மாதம்)",
+    "interestRateDaily": "வட்டி விகிதம் (% 10 நாட்கள்)",
+    "upfrontInterest": "முன் கழிவு வட்டி (Upfront Interest ₹)",
+    "netDisbursed": "வழங்கப்பட்ட நிகர தொகை (Net Disbursed ₹)",
+    "renewalInterestPerMonth": "மாத புதுப்பித்தல் வட்டி (Renewal Interest ₹)",
+    "renewalInterestPer10Days": "10 நாள் புதுப்பித்தல் வட்டி (Renewal Interest ₹)",
+    "customRenewalInterest": "தனிப்பயன் புதுப்பித்தல் வட்டி",
+    "calculatedInterest": "கணக்கிடப்பட்ட வட்டி:",
+    "completedRenewals": "முடிந்த புதுப்பித்தல்கள் எண்ணிக்கை",
+    "status": "கடன் நிலை (Status)",
+    "active": "செயலில் உள்ளது (Active)",
+    "closed": "முடிவுற்றது (Closed)",
+    "dueForRenewal": "புதுப்பிக்க வேண்டியது (Due for Renewal)",
+    "remarks": "குறிப்புகள் (Remarks)",
+    "remarksPlaceholder": "எ.கா: வாடிக்கையாளர் கோரிக்கையின்படி திருத்தப்பட்டது",
+    "saveChangesBtn": "மாற்றங்களைச் சேமிக்கவும் (Save Changes)",
+    "saving": "சேமிக்கப்படுகிறது...",
+    "cancel": "ரத்து செய்",
+    "updateSuccess": "கடன் விவரங்கள் வெற்றிகரமாக திருத்தப்பட்டன!",
+    "editAction": "கடன் திருத்து (Edit)"
+  },
+  "editDailyCollection": {
+    "modalTitle": "தினசரி வசூல் கணக்கை திருத்து (Edit Daily Collection)",
+    "badge": "வசூல் கணக்கு திருத்தம்",
+    "subtitle": "தினசரி வசூல் கணக்கு விவரங்கள், தவணைத் தொகை மற்றும் அபராத வட்டி விகிதத்தை மாற்றவும்.",
+    "borrower": "வாடிக்கையாளர் (Borrower)",
+    "startDate": "தொடக்க தேதி (Start Date)",
+    "expectedCompletionDate": "முடிவடையும் தேதி (Completion Date)",
+    "grossPrincipal": "அசல் தொகை (Gross Principal ₹)",
+    "upfrontInterest": "முன் கழிவு வட்டி (Upfront Interest ₹)",
+    "dailyInstalment": "தினசரி தவணைத் தொகை (Daily Instalment ₹)",
+    "overduePenaltyRate": "காலாவதி அபராத வட்டி விகிதம் (% Overdue Penalty)",
+    "overduePenaltyHelp": "அபராத வட்டி என்பது முழு அசல் தொகைக்கான வட்டி விகிதத்துடன் பொருந்துகிறது",
+    "status": "கணக்கு நிலை (Status)",
+    "active": "செயலில் உள்ளது (Active)",
+    "closed": "முடிவுற்றது (Closed)",
+    "defaulted": "நிலுவையில் உள்ளது (Defaulted)",
+    "remarks": "குறிப்புகள் (Remarks)",
+    "remarksPlaceholder": "எ.கா: கணக்கு விவரங்கள் திருத்தப்பட்டன",
+    "saveChangesBtn": "மாற்றங்களைச் சேமிக்கவும் (Save Changes)",
+    "saving": "சேமிக்கப்படுகிறது...",
+    "cancel": "ரத்து செய்",
+    "updateSuccess": "தினசரி வசூல் கணக்கு வெற்றிகரமாக திருத்தப்பட்டது!",
+    "editAction": "கணக்கை திருத்து (Edit)"
   }
 }

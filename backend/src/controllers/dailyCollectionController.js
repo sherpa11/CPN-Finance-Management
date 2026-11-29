@@ -4,6 +4,7 @@ const Customer = require('../models/Customer');
 const Loan = require('../models/Loan');
 const Transaction = require('../models/Transaction');
 const Collection = require('../models/Collection');
+const { invalidateDashboardCache } = require('./dashboardController');
 const {
   generateCollectionId,
   generateReceiptNumber,
@@ -590,6 +591,8 @@ const createDailyCollectionAccount = async (req, res, next) => {
       details: `Created Daily Collection account ${result.dcAccount.accountId} for ${customer.name}`,
     });
 
+    invalidateDashboardCache();
+
     res.status(201).json({
       success: true,
       message: 'Daily Collection account created successfully.',
@@ -838,6 +841,218 @@ const getDailyCollectionAccountById = async (req, res, next) => {
           penaltyAllocationRupees: toRupees(p.penaltyAllocationPaise || 0),
         })),
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Update / Edit Daily Collection Account details
+ */
+const updateDailyCollectionAccount = async (req, res, next) => {
+  try {
+    const account = await DailyCollectionAccount.findById(req.params.id);
+    if (!account) {
+      return res.status(404).json({ success: false, message: 'Daily Collection account not found.' });
+    }
+
+    if (account.status === 'CANCELLED' || account.status === 'REVERSED') {
+      return res.status(400).json({ success: false, message: 'Cannot edit cancelled or reversed accounts.' });
+    }
+
+    const previousState = account.toObject();
+
+    const {
+      customerId,
+      startDate,
+      expectedCompletionDate,
+      grossPrincipal,
+      upfrontInterest,
+      dailyInstalment,
+      overduePenaltyRate,
+      remarks,
+      status,
+    } = req.body;
+
+    // 1. Customer change
+    let oldCustomer = null;
+    let newCustomer = null;
+    if (customerId && customerId.toString() !== account.customerId.toString()) {
+      newCustomer = await Customer.findById(customerId);
+      if (!newCustomer) {
+        return res.status(404).json({ success: false, message: 'New customer not found.' });
+      }
+      oldCustomer = await Customer.findById(account.customerId);
+      if (oldCustomer) {
+        oldCustomer.activeLoansCount = Math.max(0, (oldCustomer.activeLoansCount || 1) - 1);
+        oldCustomer.totalLentPaise = Math.max(0, (oldCustomer.totalLentPaise || 0) - account.grossPrincipalPaise);
+        oldCustomer.outstandingPrincipalPaise = Math.max(0, (oldCustomer.outstandingPrincipalPaise || 0) - account.outstandingPrincipalPaise);
+        await oldCustomer.save();
+      }
+      newCustomer.activeLoansCount = (newCustomer.activeLoansCount || 0) + 1;
+      newCustomer.totalLentPaise = (newCustomer.totalLentPaise || 0) + account.grossPrincipalPaise;
+      newCustomer.outstandingPrincipalPaise = (newCustomer.outstandingPrincipalPaise || 0) + account.outstandingPrincipalPaise;
+      await newCustomer.save();
+
+      account.customerId = newCustomer._id;
+      account.customerCode = newCustomer.customerId;
+      account.customerName = newCustomer.name;
+      account.customerMobile = newCustomer.mobileNumber;
+
+      // Update associated payments
+      await DailyCollectionPayment.updateMany(
+        { collectionAccountId: account._id },
+        { customerId: newCustomer._id, customerCode: newCustomer.customerId, customerName: newCustomer.name }
+      );
+    }
+
+    // 2. Gross Principal
+    let principalDiff = 0;
+    if (grossPrincipal !== undefined && grossPrincipal !== '' && !isNaN(grossPrincipal)) {
+      const newGrossPaise = toPaise(grossPrincipal);
+      if (newGrossPaise <= 0) {
+        return res.status(400).json({ success: false, message: 'Gross principal must be greater than zero.' });
+      }
+      principalDiff = newGrossPaise - account.grossPrincipalPaise;
+      account.grossPrincipalPaise = newGrossPaise;
+      account.totalRepaymentPaise = newGrossPaise;
+      account.outstandingPrincipalPaise = Math.max(0, newGrossPaise - (account.principalCollectedPaise || 0));
+
+      const targetCust = newCustomer || (await Customer.findById(account.customerId));
+      if (targetCust) {
+        targetCust.totalLentPaise = Math.max(0, (targetCust.totalLentPaise || 0) + principalDiff);
+        targetCust.outstandingPrincipalPaise = Math.max(0, (targetCust.outstandingPrincipalPaise || 0) + principalDiff);
+        await targetCust.save();
+      }
+    }
+
+    // 3. Upfront Interest
+    if (upfrontInterest !== undefined && upfrontInterest !== '' && !isNaN(upfrontInterest)) {
+      const newUpfrontPaise = toPaise(upfrontInterest);
+      account.upfrontInterestPaise = newUpfrontPaise;
+      account.upfrontInterestPercent = account.grossPrincipalPaise > 0
+        ? Number(((newUpfrontPaise / account.grossPrincipalPaise) * 100).toFixed(2))
+        : 0;
+      account.netDisbursementPaise = Math.max(0, account.grossPrincipalPaise - newUpfrontPaise);
+
+      // Update linked upfront collection if exists
+      const upfrontCol = await Collection.findOne({
+        $or: [
+          { loanCode: account.accountId, isUpfrontInterest: true },
+          ...(account.loanId ? [{ loanId: account.loanId, isUpfrontInterest: true }] : []),
+        ],
+      });
+      if (upfrontCol) {
+        upfrontCol.totalAmountPaise = newUpfrontPaise;
+        upfrontCol.interestAllocationPaise = newUpfrontPaise;
+        await upfrontCol.save();
+      }
+    } else if (principalDiff !== 0) {
+      account.netDisbursementPaise = Math.max(0, account.grossPrincipalPaise - (account.upfrontInterestPaise || 0));
+    }
+
+    // 4. Daily Instalment
+    if (dailyInstalment !== undefined && dailyInstalment !== '' && !isNaN(dailyInstalment)) {
+      account.dailyInstalmentPaise = toPaise(dailyInstalment);
+    } else if (principalDiff !== 0 && account.totalDurationDays > 0) {
+      account.dailyInstalmentPaise = Math.floor(account.grossPrincipalPaise / account.totalDurationDays);
+    }
+
+    // 5. Overdue Penalty Rate
+    if (overduePenaltyRate !== undefined && overduePenaltyRate !== '' && !isNaN(overduePenaltyRate)) {
+      const rateNum = Number(overduePenaltyRate);
+      account.overduePenaltyRate = rateNum;
+      account.penaltyRatePercent = rateNum;
+    }
+
+    // 6. Start Date & Rescheduling
+    if (startDate) {
+      const newStart = getKolkataDate(startDate);
+      account.startDate = newStart.toJSDate();
+      const duration = account.totalDurationDays || 100;
+      account.expectedCompletionDate = newStart.plus({ days: duration - 1 }).toJSDate();
+
+      // Update scheduledDate on uncollected items
+      if (Array.isArray(account.schedule)) {
+        account.schedule.forEach((item) => {
+          if (item.category === 'PRINCIPAL') {
+            item.scheduledDate = newStart.plus({ days: item.dayNumber - 1 }).toJSDate();
+          }
+        });
+      }
+    }
+
+    if (expectedCompletionDate) {
+      account.expectedCompletionDate = new Date(expectedCompletionDate);
+    }
+
+    // 7. Update expectedPaise on schedule items if dailyInstalment or principal changed
+    if ((dailyInstalment !== undefined || principalDiff !== 0) && Array.isArray(account.schedule)) {
+      let principalRunning = 0;
+      const duration = account.totalDurationDays || 100;
+      account.schedule.forEach((item) => {
+        if (item.category === 'PRINCIPAL') {
+          if (item.dayNumber === duration) {
+            item.expectedPaise = Math.max(0, account.grossPrincipalPaise - principalRunning);
+          } else {
+            item.expectedPaise = account.dailyInstalmentPaise;
+            principalRunning += account.dailyInstalmentPaise;
+          }
+        }
+      });
+    }
+
+    // 8. Remarks & Status
+    if (remarks !== undefined) account.remarks = remarks.trim();
+    if (status && ['ACTIVE', 'SETTLED', 'OVERDUE', 'CLOSED'].includes(status)) {
+      account.status = status;
+    }
+
+    await account.save();
+
+    // 9. Sync linked Loan document if exists
+    if (account.loanId) {
+      const linkedLoan = await Loan.findById(account.loanId);
+      if (linkedLoan) {
+        if (customerId && newCustomer) {
+          linkedLoan.customerId = newCustomer._id;
+          linkedLoan.customerCode = newCustomer.customerId;
+          linkedLoan.customerName = newCustomer.name;
+          linkedLoan.customerMobile = newCustomer.mobileNumber;
+        }
+        if (startDate) linkedLoan.startDate = account.startDate;
+        if (account.expectedCompletionDate) linkedLoan.dueDate = account.expectedCompletionDate;
+        linkedLoan.principalPaise = account.grossPrincipalPaise;
+        linkedLoan.grossPrincipalPaise = account.grossPrincipalPaise;
+        linkedLoan.upfrontInterestPaise = account.upfrontInterestPaise;
+        linkedLoan.netDisbursementPaise = account.netDisbursementPaise;
+        linkedLoan.dailyInstalmentPaise = account.dailyInstalmentPaise;
+        linkedLoan.outstandingPrincipalPaise = account.outstandingPrincipalPaise;
+        linkedLoan.overduePenaltyRate = account.overduePenaltyRate;
+        linkedLoan.penaltyRatePercent = account.penaltyRatePercent;
+        if (remarks !== undefined) linkedLoan.remarks = account.remarks;
+        await linkedLoan.save();
+      }
+    }
+
+    invalidateDashboardCache();
+
+    await logAuditEvent({
+      action: 'UPDATE_DAILY_COLLECTION_ACCOUNT',
+      entityType: 'DAILY_COLLECTION_ACCOUNT',
+      entityId: account.accountId,
+      performedBy: req.user?.username || 'admin',
+      ipAddress: req.ip,
+      previousState,
+      newState: account.toObject(),
+      details: `Updated Daily Collection account ${account.accountId} for ${account.customerName}`,
+    });
+
+    res.json({
+      success: true,
+      message: 'Daily Collection account updated successfully.',
+      account,
     });
   } catch (error) {
     next(error);
@@ -1136,6 +1351,8 @@ const recordDailyCollectionPayment = async (req, res, next) => {
       },
       details: `Recorded Day ${dayNumber} collection of ₹${toRupees(amountPaise)} for ${account.accountId}`,
     });
+
+    invalidateDashboardCache();
 
     res.status(201).json({
       success: true,
@@ -1744,6 +1961,7 @@ module.exports = {
   createDailyCollectionAccount,
   getDailyCollectionAccounts,
   getDailyCollectionAccountById,
+  updateDailyCollectionAccount,
   recordDailyCollectionPayment,
   reverseDailyCollectionPayment,
   getDailyCollectionDashboardSummary,

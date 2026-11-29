@@ -22,8 +22,10 @@ import {
   CreditCard,
   AlertTriangle,
   Coins,
+  Edit2,
 } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
+import EditDailyCollectionModal from '../components/EditDailyCollectionModal';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -35,10 +37,29 @@ export default function DailyCollection({ onNavigate }) {
 
   // Accounts list states
   const [accounts, setAccounts] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+
+  // Edit Daily Collection Modal State
+  const [editModalAccount, setEditModalAccount] = useState(null);
+
+  // Load Customers for Dropdown
+  useEffect(() => {
+    async function loadCustomers() {
+      try {
+        const res = await api.get('/customers?limit=1000');
+        if (res.data?.success) {
+          setCustomers(res.data.customers || []);
+        }
+      } catch (err) {
+        console.error('Failed to load customers', err);
+      }
+    }
+    loadCustomers();
+  }, []);
 
   // Debounce search input
   useEffect(() => {
@@ -533,16 +554,25 @@ export default function DailyCollection({ onNavigate }) {
                           </span>
                         </td>
                         <td className="py-3 px-3 text-center font-sans">
-                          <button
-                            onClick={() => {
-                              setSelectedAccountId(acc._id);
-                              setActiveView('tracker');
-                            }}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold flex items-center space-x-1 mx-auto cursor-pointer"
-                          >
-                            <span>{t('dailyCollection.openTracker', 'Open Tracker')}</span>
-                            <ArrowRight className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center justify-center space-x-1.5">
+                            <button
+                              onClick={() => {
+                                setSelectedAccountId(acc._id);
+                                setActiveView('tracker');
+                              }}
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
+                            >
+                              <span>{t('dailyCollection.openTracker', 'Open Tracker')}</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => setEditModalAccount(acc)}
+                              className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                              title={t('dailyCollection.editAccountBtn', 'Edit Account')}
+                            >
+                              <Edit2 className="w-4 h-4 text-emerald-600" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -585,6 +615,14 @@ export default function DailyCollection({ onNavigate }) {
                 <span>
                   Instalment: <strong className="text-emerald-700">{formatINR(selectedAccountData.dailyInstalmentRupees)}/day</strong>
                 </span>
+                <button
+                  onClick={() => setEditModalAccount(selectedAccountData)}
+                  className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  title="Edit Daily Collection Account"
+                >
+                  <Edit2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{t('dailyCollection.editAccountBtn', 'Edit Account')}</span>
+                </button>
               </div>
             )}
           </div>
@@ -1160,6 +1198,21 @@ export default function DailyCollection({ onNavigate }) {
           </div>
         </div>
       )}
+
+      {/* Edit Daily Collection Modal */}
+      <EditDailyCollectionModal
+        isOpen={!!editModalAccount}
+        onClose={() => setEditModalAccount(null)}
+        account={editModalAccount}
+        customers={customers}
+        onSuccess={(updatedAcc) => {
+          loadAccounts(debouncedSearch, statusFilter);
+          loadSummary();
+          if (selectedAccountId && updatedAcc && String(updatedAcc._id) === String(selectedAccountId)) {
+            loadAccountTracker(selectedAccountId);
+          }
+        }}
+      />
     </div>
   );
 }

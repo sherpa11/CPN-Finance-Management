@@ -207,7 +207,8 @@
     "periodCount": "Period #{count}",
     "noLoansFound": "No monthly finance loans found.",
     "disburseModalTitle": "Disburse Monthly Finance Loan",
-    "disburseModalSubtitle": "Upfront interest deduction: customer pays initial interest upfront and repays original gross principal."
+    "disburseModalSubtitle": "Upfront interest deduction: customer pays initial interest upfront and repays original gross principal.",
+    "editBtn": "Edit"
   },
   "dailyFinance": {
     "title": "Daily Finance (10-Day Renewal Finance)",
@@ -235,7 +236,8 @@
     "actions": "Actions",
     "renewBtn": "Renew",
     "disburseModalTitle": "Disburse Daily Finance Loan",
-    "disburseModalSubtitle": "10-day renewal cycle with upfront interest deduction. Customer repays gross principal upon settlement."
+    "disburseModalSubtitle": "10-day renewal cycle with upfront interest deduction. Customer repays gross principal upon settlement.",
+    "editBtn": "Edit"
   },
   "dailyCollection": {
     "title": "Daily Collection Management (தினசரி வசூல்)",
@@ -273,7 +275,8 @@
     "markCollectionTitle": "Record Daily Collection",
     "markPaidBtn": "Mark as Paid",
     "markPartialBtn": "Record Partial",
-    "markMissedBtn": "Mark Missed"
+    "markMissedBtn": "Mark Missed",
+    "editAccountBtn": "Edit Account"
   },
   "collections": {
     "title": "Collections & Receipt Management",
@@ -547,5 +550,59 @@
     "signInBtn": "Sign In to Portal",
     "signingIn": "Authenticating...",
     "securePortal": "Authorized Personnel Only · 256-Bit Encrypted Financial Portal"
+  },
+  "editLoan": {
+    "modalTitleMonthly": "Edit Monthly Finance Loan",
+    "modalTitleDaily": "Edit Daily Finance Loan",
+    "badge": "EDIT LOAN",
+    "subtitle": "Modify loan terms, dates, gross principal, interest rate, or upfront deductions.",
+    "borrower": "Borrower / Customer",
+    "disbursementDate": "Disbursement Date",
+    "dueDate": "Due Date",
+    "grossPrincipal": "Gross Principal (₹)",
+    "interestRateMonthly": "Interest Rate (% per Month)",
+    "interestRateDaily": "Interest Rate (% per 10 Days)",
+    "upfrontInterest": "Upfront Interest (₹)",
+    "netDisbursed": "Net Disbursed Cash (₹)",
+    "renewalInterestPerMonth": "Renewal Interest per 1 Month (₹)",
+    "renewalInterestPer10Days": "Renewal Interest per 10 Days (₹)",
+    "customRenewalInterest": "Custom Renewal Interest",
+    "calculatedInterest": "Calculated Interest:",
+    "completedRenewals": "Completed Renewals Count",
+    "status": "Loan Status",
+    "active": "Active",
+    "closed": "Closed",
+    "dueForRenewal": "Due for Renewal",
+    "remarks": "Remarks / Notes (Optional)",
+    "remarksPlaceholder": "e.g. Terms amended as per agreement",
+    "saveChangesBtn": "Save Changes",
+    "saving": "Saving...",
+    "cancel": "Cancel",
+    "updateSuccess": "Loan updated successfully!",
+    "editAction": "Edit Loan"
+  },
+  "editDailyCollection": {
+    "modalTitle": "Edit Daily Collection Account",
+    "badge": "EDIT ACCOUNT",
+    "subtitle": "Modify daily collection terms, schedule dates, gross principal, or penalty rates.",
+    "borrower": "Borrower / Customer",
+    "startDate": "Start Date",
+    "expectedCompletionDate": "Expected Completion Date",
+    "grossPrincipal": "Gross Principal (₹)",
+    "upfrontInterest": "Upfront Interest (₹)",
+    "dailyInstalment": "Daily Instalment (₹)",
+    "overduePenaltyRate": "Overdue Penalty Rate (%)",
+    "overduePenaltyHelp": "Overdue penalty matches the interest amount/rate for the entire principal",
+    "status": "Account Status",
+    "active": "Active",
+    "closed": "Closed",
+    "defaulted": "Defaulted",
+    "remarks": "Remarks / Notes (Optional)",
+    "remarksPlaceholder": "e.g. Account terms updated",
+    "saveChangesBtn": "Save Changes",
+    "saving": "Saving...",
+    "cancel": "Cancel",
+    "updateSuccess": "Daily collection account updated successfully!",
+    "editAction": "Edit Account"
   }
 }

@@ -17,8 +17,8 @@ let lastSyncTimestamp = 0;
  * Supports --dry-run to preview changes without modifying database.
  */
 async function syncHistoricalUpfrontCollections({ dryRun = false } = {}) {
-  // Throttle pre-flight existence checks to at most once per 3 seconds if not dry-run
-  if (!dryRun && Date.now() - lastSyncTimestamp < 3000) {
+  // Throttle pre-flight existence checks to at most once per 5 minutes if not dry-run
+  if (!dryRun && Date.now() - lastSyncTimestamp < 300000) {
     return { dryRun, skipped: true };
   }
   lastSyncTimestamp = Date.now();

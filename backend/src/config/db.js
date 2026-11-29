@@ -26,7 +26,7 @@ const connectDB = async () => {
       socketTimeoutMS: 45000,
       maxPoolSize: process.env.VERCEL ? 10 : 20,
       minPoolSize: process.env.VERCEL ? 1 : 2,
-      autoIndex: true,
+      autoIndex: process.env.NODE_ENV !== 'production',
     };
 
     cached.promise = mongoose.connect(uri, opts).then((mongooseInstance) => {
