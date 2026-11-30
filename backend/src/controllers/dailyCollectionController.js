@@ -23,6 +23,7 @@ const {
 const CONSTANTS = require('../config/constants');
 const { DateTime } = require('luxon');
 const { escapeRegex } = require('../utils/sanitize');
+const { evaluateDueNotifications } = require('../services/notificationService');
 
 // Resolve the overdue penalty rate for a Daily Collection account:
 // The overdue penalty matches the interest amount/rate that was put for the entire principal amount (not a 2% constant)
@@ -596,6 +597,445 @@ const createDailyCollectionAccount = async (req, res, next) => {
     res.status(201).json({
       success: true,
       message: 'Daily Collection account created successfully.',
+      account: result.dcAccount,
+      loan: result.loan,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Create Legacy / Existing Daily Collection Account
+ * Imports an existing historical Daily Collection account without injecting historical cash into today's Cash in Hand.
+ */
+const createLegacyDailyCollectionAccount = async (req, res, next) => {
+  try {
+    const {
+      customerId,
+      originalLoanDate,
+      grossPrincipal,
+      scheme = 'UPFRONT_DEDUCTION',
+      totalDurationDays = 100,
+      upfrontInterestRupees,
+      upfrontInterestPercent,
+      dailyInstalmentRupees,
+      additionalInterestDays = 10,
+      overduePenaltyRate,
+      penaltyRatePercent,
+      disbursementPaymentMethod = 'CASH',
+      paymentMethod = 'CASH',
+      importType = 'OPENING_BALANCE',
+      paidInstalments = 0,
+      totalCollectedRupees,
+      lastPaidDate,
+      penaltiesPaidRupees = 0,
+      historicalPayments = [],
+      historicalReference = '',
+      remarks = '',
+    } = req.body;
+
+    // 1. Validation
+    if (!customerId) {
+      return res.status(400).json({ success: false, message: 'Borrower / Customer selection is required.' });
+    }
+    const customer = await Customer.findById(customerId);
+    if (!customer) {
+      return res.status(404).json({ success: false, message: 'Customer record not found.' });
+    }
+    if (customer.status === CONSTANTS.CUSTOMER_STATUS.INACTIVE) {
+      return res.status(400).json({ success: false, message: 'Cannot add loan for an inactive customer.' });
+    }
+
+    if (!originalLoanDate) {
+      return res.status(400).json({ success: false, message: 'Original loan date is required.' });
+    }
+    const origDate = new Date(originalLoanDate);
+    if (isNaN(origDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid original loan date.' });
+    }
+
+    const grossPaise = toPaise(grossPrincipal);
+    if (grossPaise <= 0) {
+      return res.status(400).json({ success: false, message: 'Gross principal must be greater than zero.' });
+    }
+
+    const duration = Number(totalDurationDays) === 70 ? 70 : 100;
+    const isSchemeB = scheme === 'EXTENDED_DAYS';
+
+    // Penalty Rate Validation
+    let userSpecifiedPenaltyRate = null;
+    if (overduePenaltyRate !== undefined && overduePenaltyRate !== '') {
+      const parsed = Number(overduePenaltyRate);
+      if (isNaN(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Overdue Penalty Rate (% per day) must be non-negative.' });
+      }
+      userSpecifiedPenaltyRate = parsed;
+    } else if (penaltyRatePercent !== undefined && penaltyRatePercent !== '') {
+      const parsed = Number(penaltyRatePercent);
+      if (isNaN(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Overdue Penalty Rate (% per day) must be non-negative.' });
+      }
+      userSpecifiedPenaltyRate = parsed;
+    }
+
+    // Calculation using existing engine
+    let calc;
+    if (isSchemeB) {
+      calc = calculateDailyCollectionSchemeB({
+        grossPrincipalPaise: grossPaise,
+        additionalInterestDays: Number(additionalInterestDays || 10),
+        startDate: origDate,
+      });
+    } else {
+      const upfrontPaise = upfrontInterestRupees !== undefined && upfrontInterestRupees !== '' ? toPaise(upfrontInterestRupees) : undefined;
+      calc = calculateDailyCollectionSchemeA({
+        grossLoanAmountPaise: grossPaise,
+        upfrontInterestPaise: upfrontPaise,
+        upfrontInterestPercent: upfrontInterestPercent !== undefined && upfrontInterestPercent !== '' ? Number(upfrontInterestPercent) : undefined,
+        startDate: origDate,
+        totalDurationDays: duration,
+      });
+    }
+
+    const effectivePenaltyRate = userSpecifiedPenaltyRate !== null
+      ? userSpecifiedPenaltyRate
+      : (calc.scheme === 'UPFRONT_DEDUCTION' ? (calc.upfrontInterestPercent || 10.0) : (calc.additionalInterestDays * 1 || 10.0));
+
+    // Custom Daily Instalment if provided
+    const dailyInstalmentPaise = dailyInstalmentRupees !== undefined && dailyInstalmentRupees !== ''
+      ? toPaise(dailyInstalmentRupees)
+      : calc.dailyInstalmentPaise;
+
+    // Check Duplicate Legacy Account
+    const duplicate = await DailyCollectionAccount.findOne({
+      customerId: customer._id,
+      isLegacyLoan: true,
+      startDate: origDate,
+      grossPrincipalPaise: grossPaise,
+      status: { $in: ['ACTIVE', 'OVERDUE'] },
+    });
+    if (duplicate) {
+      return res.status(400).json({
+        success: false,
+        message: `A legacy Daily Collection account (${duplicate.accountId}) already exists for ${customer.name} with gross principal ₹${formatINR(toRupees(grossPaise))} dated ${originalLoanDate}.`,
+      });
+    }
+
+    // Historical Payments processing
+    let daysCompleted = 0;
+    let totalCollectedPaise = 0;
+    let effectiveLastPaidDate = lastPaidDate ? new Date(lastPaidDate) : null;
+    let validHistoricalPayments = [];
+
+    if (importType === 'DETAILED_PAYMENTS' && Array.isArray(historicalPayments) && historicalPayments.length > 0) {
+      validHistoricalPayments = historicalPayments
+        .filter((p) => p && (Number(p.amountRupees) > 0 || Number(p.amountPaise) > 0))
+        .map((p, idx) => {
+          const amtPaise = p.amountPaise ? Number(p.amountPaise) : toPaise(p.amountRupees);
+          const pDate = p.paymentDate ? new Date(p.paymentDate) : new Date(origDate.getTime() + idx * 86400000);
+          return {
+            dayNumber: Number(p.dayNumber || (idx + 1)),
+            paymentDate: isNaN(pDate.getTime()) ? new Date() : pDate,
+            amountPaise: amtPaise,
+            paymentMethod: p.paymentMethod || 'CASH',
+            remarks: p.remarks || `Historical payment Day ${p.dayNumber || (idx + 1)}`,
+          };
+        });
+
+      totalCollectedPaise = validHistoricalPayments.reduce((sum, p) => sum + p.amountPaise, 0);
+      daysCompleted = validHistoricalPayments.length;
+      if (validHistoricalPayments.length > 0) {
+        const sortedDates = validHistoricalPayments.map((p) => p.paymentDate.getTime()).sort((a, b) => b - a);
+        effectiveLastPaidDate = new Date(sortedDates[0]);
+      }
+    } else {
+      // Option A: Opening Balance Import
+      daysCompleted = Math.max(0, parseInt(paidInstalments, 10) || 0);
+      totalCollectedPaise = totalCollectedRupees !== undefined && totalCollectedRupees !== ''
+        ? toPaise(totalCollectedRupees)
+        : (daysCompleted * dailyInstalmentPaise);
+    }
+
+    if (daysCompleted > duration) {
+      return res.status(400).json({
+        success: false,
+        message: `Paid instalments (${daysCompleted}) cannot exceed total duration (${duration} days).`,
+      });
+    }
+
+    if (totalCollectedPaise > calc.totalRepaymentPaise) {
+      return res.status(400).json({
+        success: false,
+        message: `Total historical collections (₹${toRupees(totalCollectedPaise)}) cannot exceed total scheduled repayment (₹${toRupees(calc.totalRepaymentPaise)}).`,
+      });
+    }
+
+    const outstandingPrincipalPaise = Math.max(0, grossPaise - totalCollectedPaise);
+    const outstandingInterestPaise = isSchemeB
+      ? Math.max(0, (calc.additionalInterestPaise || 0) - Math.max(0, totalCollectedPaise - grossPaise))
+      : 0;
+    const totalOutstandingPaise = outstandingPrincipalPaise + outstandingInterestPaise;
+    const daysRemaining = Math.max(0, duration - daysCompleted);
+
+    // Build 70/100 Day Schedule with historical paid state
+    const todayKolkata = DateTime.now().setZone(CONSTANTS.DEFAULT_TIMEZONE).startOf('day');
+    const origKolkata = DateTime.fromJSDate(origDate, { zone: CONSTANTS.DEFAULT_TIMEZONE }).startOf('day');
+    const schedule = [];
+
+    for (let dayNum = 1; dayNum <= duration; dayNum++) {
+      const scheduledDay = origKolkata.plus({ days: dayNum - 1 });
+      const isPastSchedule = scheduledDay < todayKolkata;
+      const isPaid = dayNum <= daysCompleted;
+
+      let status = 'UPCOMING';
+      let collectedPaise = 0;
+      let paymentDate = null;
+      let pRemarks = '';
+
+      if (isPaid) {
+        status = 'PAID';
+        const histItem = validHistoricalPayments.find((p) => p.dayNumber === dayNum);
+        collectedPaise = histItem ? histItem.amountPaise : dailyInstalmentPaise;
+        paymentDate = histItem ? histItem.paymentDate : (effectiveLastPaidDate || scheduledDay.toJSDate());
+        pRemarks = 'Historical payment imported';
+      } else if (isPastSchedule) {
+        status = 'MISSED';
+      }
+
+      schedule.push({
+        dayNumber: dayNum,
+        scheduledDate: scheduledDay.toJSDate(),
+        category: 'PRINCIPAL',
+        expectedPaise: dailyInstalmentPaise,
+        collectedPaise,
+        status,
+        paymentDate,
+        remarks: pRemarks,
+      });
+    }
+
+    // Extended days for Scheme B if applicable
+    if (isSchemeB && calc.additionalInterestDays > 0) {
+      for (let ext = 1; ext <= calc.additionalInterestDays; ext++) {
+        const extDayNum = duration + ext;
+        const scheduledDay = origKolkata.plus({ days: extDayNum - 1 });
+        schedule.push({
+          dayNumber: extDayNum,
+          scheduledDate: scheduledDay.toJSDate(),
+          category: 'INTEREST',
+          expectedPaise: dailyInstalmentPaise,
+          collectedPaise: 0,
+          status: scheduledDay < todayKolkata ? 'MISSED' : 'UPCOMING',
+          remarks: 'Scheme B Extended Interest Day',
+        });
+      }
+    }
+
+    // Determine account status
+    const expectedCompletionDate = new Date(calc.expectedCompletionDate);
+    const expectedCompKolkata = DateTime.fromJSDate(expectedCompletionDate, { zone: CONSTANTS.DEFAULT_TIMEZONE }).startOf('day');
+    let accountStatus = 'ACTIVE';
+    if (totalOutstandingPaise === 0) {
+      accountStatus = 'COMPLETED';
+    } else if (expectedCompKolkata < todayKolkata) {
+      accountStatus = 'OVERDUE';
+    }
+
+    const daysMissed = schedule.filter((s) => s.status === 'MISSED').length;
+
+    const accountId = await generateDailyCollectionAccountId();
+    const loanId = await generateLoanId();
+    const txnId = await generateTransactionId();
+
+    const effectivePaymentMethod = disbursementPaymentMethod || paymentMethod || 'CASH';
+
+    const result = await runInTransaction(async (session) => {
+      // 1. Create DailyCollectionAccount
+      const dcAccount = new DailyCollectionAccount({
+        accountId,
+        customerId: customer._id,
+        customerCode: customer.customerId,
+        customerName: customer.name,
+        customerMobile: customer.mobileNumber,
+        loanCode: loanId,
+        scheme: calc.scheme,
+        grossPrincipalPaise: grossPaise,
+        upfrontInterestPaise: calc.upfrontInterestPaise || 0,
+        upfrontInterestPercent: calc.upfrontInterestPercent || 0,
+        netDisbursementPaise: calc.netDisbursementPaise,
+        dailyInstalmentPaise,
+        principalRepaymentDays: duration,
+        additionalInterestDays: isSchemeB ? calc.additionalInterestDays : 0,
+        totalDurationDays: calc.totalDurationDays,
+        totalRepaymentPaise: calc.totalRepaymentPaise,
+        totalCollectedPaise,
+        principalCollectedPaise: Math.min(grossPaise, totalCollectedPaise),
+        interestCollectedPaise: isSchemeB ? Math.max(0, totalCollectedPaise - grossPaise) : 0,
+        outstandingPrincipalPaise,
+        outstandingInterestPaise,
+        totalOutstandingPaise,
+        overduePenaltyRate: effectivePenaltyRate,
+        penaltyRatePercent: effectivePenaltyRate,
+        penaltyPaidPaise: toPaise(penaltiesPaidRupees || 0),
+        startDate: origDate,
+        expectedCompletionDate,
+        actualCompletionDate: accountStatus === 'COMPLETED' ? (effectiveLastPaidDate || new Date()) : null,
+        status: accountStatus,
+        daysCompleted,
+        daysMissed,
+        daysRemaining,
+        remarks: remarks || 'Existing / Legacy Daily Collection account opening balance',
+        schedule,
+        isLegacyLoan: true,
+        legacyOpeningDate: new Date(),
+        legacyPaidInstalments: daysCompleted,
+        legacyTotalCollectedPaise: totalCollectedPaise,
+        legacyLastPaidDate: effectiveLastPaidDate,
+        legacyReference: historicalReference.trim(),
+      });
+
+      await dcAccount.save(session ? { session } : undefined);
+
+      // 2. Create linked Loan record
+      const loan = new Loan({
+        loanId,
+        customerId: customer._id,
+        customerCode: customer.customerId,
+        customerName: customer.name,
+        customerMobile: customer.mobileNumber,
+        vattiType: 'DAILY_COLLECTION',
+        principalPaise: grossPaise,
+        grossPrincipalPaise: grossPaise,
+        originalPrincipalPaise: grossPaise,
+        upfrontInterestPaise: 0,
+        interestRatePercent: calc.scheme === 'UPFRONT_DEDUCTION' ? calc.upfrontInterestPercent : (calc.additionalInterestDays * 1),
+        overduePenaltyRate: effectivePenaltyRate,
+        penaltyRatePercent: effectivePenaltyRate,
+        penaltyPaidPaise: toPaise(penaltiesPaidRupees || 0),
+        startDate: origDate,
+        dueDate: expectedCompletionDate,
+        status: accountStatus === 'COMPLETED' ? CONSTANTS.LOAN_STATUS.SETTLED : (accountStatus === 'OVERDUE' ? CONSTANTS.LOAN_STATUS.OVERDUE : CONSTANTS.LOAN_STATUS.ACTIVE),
+        calculationConfigSnapshot: {
+          isLegacyLoan: true,
+          scheme: calc.scheme,
+          upfrontInterestPaise: calc.upfrontInterestPaise,
+          additionalInterestDays: calc.additionalInterestDays,
+          dailyInstalmentPaise,
+          totalDurationDays: calc.totalDurationDays,
+          overduePenaltyRate: effectivePenaltyRate,
+          penaltyRatePercent: effectivePenaltyRate,
+          paidInstalments: daysCompleted,
+          totalCollectedRupees: toRupees(totalCollectedPaise),
+          importedAt: new Date(),
+        },
+        outstandingPrincipalPaise,
+        accruedInterestPaise: 0,
+        outstandingInterestPaise,
+        totalPrincipalPaidPaise: Math.min(grossPaise, totalCollectedPaise),
+        totalInterestPaidPaise: isSchemeB ? Math.max(0, totalCollectedPaise - grossPaise) : 0,
+        netDisbursementPaise: calc.netDisbursementPaise,
+        disbursementPaymentMethod: effectivePaymentMethod,
+        remarks: `Existing Daily Collection [${calc.scheme}] ${accountId}: ${remarks || ''}`,
+        dailyCollectionDetails: {
+          collectionAccountId: dcAccount._id,
+          collectionAccountCode: accountId,
+          scheme: calc.scheme,
+          netDisbursementPaise: calc.netDisbursementPaise,
+          dailyInstalmentPaise,
+          totalDurationDays: calc.totalDurationDays,
+          overduePenaltyRate: effectivePenaltyRate,
+          penaltyRatePercent: effectivePenaltyRate,
+        },
+        isLegacyLoan: true,
+        legacyOpeningDate: new Date(),
+        originalLoanDate: origDate,
+        legacyLastPaidThroughDate: effectiveLastPaidDate,
+        legacyRenewalCount: 0,
+        legacyHistoricalInterestPaise: calc.upfrontInterestPaise || 0,
+        legacyHistoricalUpfrontInterestPaise: calc.upfrontInterestPaise || 0,
+        legacyOriginalNetGivenPaise: calc.netDisbursementPaise,
+        legacyImportRemarks: remarks || '',
+        legacyReference: historicalReference.trim(),
+      });
+
+      await loan.save(session ? { session } : undefined);
+
+      dcAccount.loanId = loan._id;
+      await dcAccount.save(session ? { session } : undefined);
+
+      // 3. Create LEGACY_LOAN_OPENING transaction for Customer Ledger
+      const txn = new Transaction({
+        transactionId: txnId,
+        customerId: customer._id,
+        loanId: loan._id,
+        date: origDate,
+        type: CONSTANTS.TRANSACTION_TYPES.LEGACY_LOAN_OPENING,
+        principalDebitPaise: outstandingPrincipalPaise,
+        principalCreditPaise: 0,
+        interestDebitPaise: 0,
+        interestCreditPaise: 0,
+        penaltyDebitPaise: 0,
+        penaltyCreditPaise: 0,
+        balancePrincipalPaise: outstandingPrincipalPaise,
+        balanceInterestPaise: 0,
+        balancePenaltyPaise: 0,
+        balanceTotalPaise: outstandingPrincipalPaise,
+        referenceId: accountId,
+        remarks: `Existing Daily Collection / Opening Balance (${accountId}, Original: ₹${formatINR(toRupees(grossPaise))}, Paid: ${daysCompleted}/${duration} days, Collected: ₹${formatINR(toRupees(totalCollectedPaise))})`,
+        performedBy: req.user?.username || 'admin',
+      });
+
+      await txn.save(session ? { session } : undefined);
+
+      // 4. If Detailed Historical Payments (Option B), create individual records marked as isLegacyPayment
+      if (validHistoricalPayments.length > 0) {
+        for (const p of validHistoricalPayments) {
+          const pId = await generateDailyPaymentId();
+          const paymentDoc = new DailyCollectionPayment({
+            paymentId: pId,
+            collectionAccountId: dcAccount._id,
+            accountCode: accountId,
+            customerId: customer._id,
+            customerName: customer.name,
+            dayNumber: p.dayNumber,
+            scheduledDate: origKolkata.plus({ days: p.dayNumber - 1 }).toJSDate(),
+            paymentDate: p.paymentDate,
+            amountPaise: p.amountPaise,
+            category: 'PRINCIPAL',
+            principalAllocationPaise: p.amountPaise,
+            interestAllocationPaise: 0,
+            penaltyAllocationPaise: 0,
+            paymentMethod: p.paymentMethod || 'CASH',
+            idempotencyKey: `LEGACY-DCP-${accountId}-${p.dayNumber}`,
+            status: 'CONFIRMED',
+            isLegacyPayment: true,
+            remarks: p.remarks || `Imported historical payment Day ${p.dayNumber}`,
+            recordedBy: req.user?.username || 'admin',
+          });
+          await paymentDoc.save(session ? { session } : undefined);
+        }
+      }
+
+      // 5. Update Customer Aggregates
+      if (accountStatus !== 'COMPLETED') {
+        customer.activeLoansCount = (customer.activeLoansCount || 0) + 1;
+      }
+      customer.totalLentPaise = (customer.totalLentPaise || 0) + grossPaise;
+      customer.outstandingPrincipalPaise = (customer.outstandingPrincipalPaise || 0) + outstandingPrincipalPaise;
+      customer.totalPrincipalPaidPaise = (customer.totalPrincipalPaidPaise || 0) + totalCollectedPaise;
+      await customer.save(session ? { session } : undefined);
+
+      return { dcAccount, loan };
+    });
+
+    // Invalidate dashboard & evaluate notifications
+    invalidateDashboardCache();
+    evaluateDueNotifications().catch((err) => console.error('Notification evaluation error after legacy DC import:', err));
+
+    res.status(201).json({
+      success: true,
+      message: `Existing Daily Collection account ${result.dcAccount.accountId} imported successfully!`,
       account: result.dcAccount,
       loan: result.loan,
     });
@@ -2010,11 +2450,17 @@ const deleteDailyCollectionAccount = async (req, res, next) => {
           session ? { session } : undefined
         );
 
-        // 2. Remove disbursement transaction
+        // 2. Remove disbursement or legacy opening transaction
         await Transaction.deleteMany(
           {
             referenceId: account.accountId,
-            type: CONSTANTS.TRANSACTION_TYPES.DISBURSEMENT,
+            type: {
+              $in: [
+                CONSTANTS.TRANSACTION_TYPES.DISBURSEMENT,
+                CONSTANTS.TRANSACTION_TYPES.LOAN_DISBURSEMENT,
+                CONSTANTS.TRANSACTION_TYPES.LEGACY_LOAN_OPENING,
+              ],
+            },
           },
           session ? { session } : undefined
         );
@@ -2024,7 +2470,8 @@ const deleteDailyCollectionAccount = async (req, res, next) => {
           customer.totalLentPaise = Math.max(0, (customer.totalLentPaise || 0) - (account.grossPrincipalPaise || 0));
           customer.outstandingPrincipalPaise = Math.max(0, (customer.outstandingPrincipalPaise || 0) - (account.outstandingPrincipalPaise || 0));
           customer.totalInterestPaidPaise = Math.max(0, (customer.totalInterestPaidPaise || 0) - (account.upfrontInterestPaise || 0));
-          customer.activeLoanCount = Math.max(0, (customer.activeLoanCount || 1) - 1);
+          customer.totalPrincipalPaidPaise = Math.max(0, (customer.totalPrincipalPaidPaise || 0) - (account.totalCollectedPaise || 0));
+          customer.activeLoansCount = Math.max(0, (customer.activeLoansCount || 1) - 1);
           await customer.save(session ? { session } : undefined);
         }
 
@@ -2032,8 +2479,11 @@ const deleteDailyCollectionAccount = async (req, res, next) => {
         await Loan.deleteMany(
           {
             $or: [
+              { _id: account.loanId },
+              { 'dailyCollectionDetails.collectionAccountId': account._id },
               { dailyCollectionAccountId: account._id },
               { loanId: account.accountId },
+              { loanId: account.loanCode },
             ],
           },
           session ? { session } : undefined
@@ -2192,6 +2642,7 @@ const deleteDailyCollectionAccount = async (req, res, next) => {
 module.exports = {
   previewDailyCollection,
   createDailyCollectionAccount,
+  createLegacyDailyCollectionAccount,
   getDailyCollectionAccounts,
   getDailyCollectionAccountById,
   updateDailyCollectionAccount,

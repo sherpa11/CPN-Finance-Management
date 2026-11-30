@@ -28,6 +28,7 @@ import {
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
 import EditDailyCollectionModal from '../components/EditDailyCollectionModal';
 import DeleteFinanceModal from '../components/DeleteFinanceModal';
+import ExistingDailyCollectionModal from '../components/ExistingDailyCollectionModal';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -50,6 +51,9 @@ export default function DailyCollection({ onNavigate }) {
 
   // Delete Daily Collection Modal State
   const [deleteTargetAccount, setDeleteTargetAccount] = useState(null);
+
+  // Existing / Legacy Daily Collection Modal State
+  const [isLegacyModalOpen, setIsLegacyModalOpen] = useState(false);
 
   // Load Customers for Dropdown
   useEffect(() => {
@@ -274,12 +278,19 @@ export default function DailyCollection({ onNavigate }) {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => onNavigate('new-finance')}
             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center space-x-1.5 cursor-pointer"
           >
             <span>{t('dailyCollection.newCollectionBtn', '+ New Daily Collection')}</span>
+          </button>
+          <button
+            onClick={() => setIsLegacyModalOpen(true)}
+            className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 bg-amber-500 hover:bg-amber-600 text-white shadow-xs"
+          >
+            <Layers className="w-4 h-4" />
+            <span>{t('dailyCollection.addExistingLoan', '+ Add Existing Loan')}</span>
           </button>
           <button
             onClick={() => {
@@ -500,6 +511,11 @@ export default function DailyCollection({ onNavigate }) {
                           <span className="ml-1.5 px-1.5 py-0.5 text-[9px] bg-slate-100 text-slate-700 font-sans font-bold rounded">
                             {acc.totalDurationDays || 100}D
                           </span>
+                          {acc.isLegacyLoan && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
+                              {isTamil ? 'பழையது' : 'Existing'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 font-sans">
                           <p className="font-bold text-slate-900">{acc.customerName}</p>
@@ -610,7 +626,7 @@ export default function DailyCollection({ onNavigate }) {
               >
                 {accounts.map((a) => (
                   <option key={a._id} value={a._id}>
-                    {a.accountId} - {a.customerName} ({formatINR(a.grossPrincipalRupees)})
+                    {a.accountId} - {a.customerName} ({formatINR(a.grossPrincipalRupees)}){a.isLegacyLoan ? ` [${isTamil ? 'பழையது' : 'Existing'}]` : ''}
                   </option>
                 ))}
               </select>
@@ -663,6 +679,11 @@ export default function DailyCollection({ onNavigate }) {
                   <p className="text-[10px] text-slate-400 font-bold uppercase">Borrower</p>
                   <p className="font-bold text-slate-900 text-sm mt-0.5 truncate">{selectedAccountData.customerName}</p>
                   <p className="text-[10px] text-slate-500 font-mono truncate">{selectedAccountData.customerMobile}</p>
+                  {selectedAccountData.isLegacyLoan && (
+                    <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
+                      {isTamil ? 'பழைய கடன்' : 'Legacy / Existing'}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <p className="text-[10px] text-slate-400 font-bold uppercase">Duration</p>
@@ -1247,6 +1268,20 @@ export default function DailyCollection({ onNavigate }) {
             setSelectedAccountId(null);
             setSelectedAccountData(null);
             setActiveView('accounts');
+          }
+        }}
+      />
+
+      {/* Add Existing / Legacy Daily Collection Modal */}
+      <ExistingDailyCollectionModal
+        isOpen={isLegacyModalOpen}
+        onClose={() => setIsLegacyModalOpen(false)}
+        customers={customers}
+        onSuccess={(newAccount) => {
+          loadAccounts(debouncedSearch, statusFilter);
+          loadSummary();
+          if (newAccount?._id) {
+            setSelectedAccountId(newAccount._id);
           }
         }}
       />

@@ -237,6 +237,7 @@ async function getIrupuSummary({ startDate, endDate, period = 'all' } = {}) {
 
   const dcPaymentCashFilter = {
     $and: [confirmedStatusCondition, cashMethodCondition],
+    isLegacyPayment: { $ne: true },
   };
 
   const loanDisbursementFilter = {
@@ -254,7 +255,7 @@ async function getIrupuSummary({ startDate, endDate, period = 'all' } = {}) {
   // Pre-load reference maps for 100% accurate vattiType mapping and upfront interest tracking
   const [allLoansLookup, allDcAccountsLookup] = await Promise.all([
     Loan.find({ isLegacyLoan: { $ne: true } }, '_id loanId vattiType upfrontReceiptNumber upfrontCollectionId upfrontInterestPaise').lean(),
-    DailyCollectionAccount.find({}, '_id accountId upfrontReceiptNumber upfrontInterestPaise').lean(),
+    DailyCollectionAccount.find({ isLegacyLoan: { $ne: true } }, '_id accountId upfrontReceiptNumber upfrontInterestPaise').lean(),
   ]);
 
   const loanTypeMap = new Map();

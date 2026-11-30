@@ -101,6 +101,11 @@ const dailyCollectionPaymentSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    isLegacyPayment: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   {
     timestamps: true,

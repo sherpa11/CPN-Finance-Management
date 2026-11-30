@@ -4,6 +4,7 @@ const { authMiddleware } = require('../middleware/auth');
 const {
   previewDailyCollection,
   createDailyCollectionAccount,
+  createLegacyDailyCollectionAccount,
   getDailyCollectionAccounts,
   getDailyCollectionAccountById,
   updateDailyCollectionAccount,
@@ -18,6 +19,7 @@ const {
 router.use(authMiddleware);
 
 router.post('/preview', previewDailyCollection);
+router.post('/legacy', createLegacyDailyCollectionAccount);
 router.post('/', createDailyCollectionAccount);
 router.get('/', getDailyCollectionAccounts);
 router.get('/summary', getDailyCollectionDashboardSummary);

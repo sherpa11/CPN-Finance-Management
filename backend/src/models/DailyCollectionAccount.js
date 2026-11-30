@@ -232,6 +232,30 @@ const dailyCollectionAccountSchema = new mongoose.Schema(
       type: String,
       index: true,
     },
+    // Existing / Legacy Loan Specific Attributes
+    isLegacyLoan: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    legacyOpeningDate: {
+      type: Date,
+    },
+    legacyPaidInstalments: {
+      type: Number,
+      default: 0,
+    },
+    legacyTotalCollectedPaise: {
+      type: Number,
+      default: 0,
+    },
+    legacyLastPaidDate: {
+      type: Date,
+    },
+    legacyReference: {
+      type: String,
+      default: '',
+    },
     schedule: [scheduleItemSchema],
   },
   {
