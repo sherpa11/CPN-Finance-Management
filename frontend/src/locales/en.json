@@ -365,8 +365,10 @@
     "message": "Message",
     "principalLent": "Principal Lent",
     "accruedInterest": "Accrued Interest",
+    "interestToBePaid": "Interest to be Paid",
     "totalOutstanding": "Total Outstanding",
     "upfrontInterestDeducted": "Upfront Interest (Deducted)",
+    "upfrontInterestRetained": "Upfront Interest (Retained)",
     "penalty": "Penalty"
   },
   "ledgers": {

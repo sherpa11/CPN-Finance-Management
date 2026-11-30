@@ -35,6 +35,12 @@ const listNotifications = async (req, res, next) => {
     const formatted = notifications.map((n) => {
       const isDailyCollection = n.vattiType === 'DAILY_COLLECTION' || n.vattiType === 'MEATER';
       const isSchemeB = n.scheme === 'EXTENDED_DAYS';
+      const interestToBePaidPaise = isDailyCollection
+        ? (isSchemeB ? (n.outstandingInterestPaise || 0) : 0)
+        : (n.interestToBePaidPaise !== undefined && n.interestToBePaidPaise !== null
+            ? n.interestToBePaidPaise
+            : (n.outstandingInterestPaise || 0));
+
       return {
         id: n._id,
         notificationId: n.notificationId,
@@ -50,9 +56,12 @@ const listNotifications = async (req, res, next) => {
         principalRupees: toRupees(n.principalPaise),
         upfrontInterestRupees: toRupees(n.upfrontInterestPaise || 0),
         penaltyOutstandingRupees: toRupees(n.penaltyOutstandingPaise || 0),
-        accruedInterestRupees: isDailyCollection ? 0 : toRupees(n.accruedInterestPaise),
+        interestToBePaidRupees: toRupees(interestToBePaidPaise),
+        interestToBePaidPaise,
+        unpaidRenewalPeriods: n.unpaidRenewalPeriods || 0,
+        accruedInterestRupees: toRupees(interestToBePaidPaise),
         outstandingPrincipalRupees: toRupees(n.outstandingPrincipalPaise),
-        outstandingInterestRupees: isDailyCollection ? (isSchemeB ? toRupees(n.outstandingInterestPaise) : 0) : toRupees(n.outstandingInterestPaise),
+        outstandingInterestRupees: toRupees(interestToBePaidPaise),
         totalOutstandingRupees: toRupees(n.totalOutstandingPaise),
         dueDate: n.dueDate,
         daysRemainingOrOverdue: n.daysRemainingOrOverdue,

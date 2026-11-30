@@ -247,6 +247,14 @@ const loanSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    interestToBePaidPaise: {
+      type: Number,
+      default: 0,
+    },
+    unpaidRenewals: {
+      type: Number,
+      default: 0,
+    },
     // Existing / Legacy Loan Specific Attributes
     isLegacyLoan: {
       type: Boolean,

@@ -60,6 +60,18 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    interestToBePaidPaise: {
+      type: Number,
+      default: 0,
+    },
+    unpaidRenewalPeriods: {
+      type: Number,
+      default: 0,
+    },
+    renewalInterestPaise: {
+      type: Number,
+      default: 0,
+    },
     accruedInterestPaise: {
       type: Number,
       default: 0,

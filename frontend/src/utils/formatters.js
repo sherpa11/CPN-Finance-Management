@@ -135,14 +135,7 @@ export function calculateRenewalPerformance(loan, asOf = new Date()) {
   }
 
   const origRaw = loan.originalLoanDate || loan.startDate;
-  const completed = Math.max(
-    0,
-    Number(
-      loan.legacyRenewalCount !== undefined && loan.legacyRenewalCount !== null
-        ? loan.legacyRenewalCount
-        : (loan.renewalCount || 0)
-    )
-  );
+  const completed = Math.max(Number(loan.legacyRenewalCount || 0), Number(loan.renewalCount || 0));
 
   if (!origRaw) {
     return {

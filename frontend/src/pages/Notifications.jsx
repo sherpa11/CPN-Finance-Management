@@ -263,25 +263,46 @@ export default function Notifications({ onNavigate, onOpenCollection }) {
                     </div>
                     <div>
                       {isDC ? (
-                        <>
-                          <p className="text-[10px] text-slate-500 font-sans truncate" title={isSchemeB ? 'Scheme B Extended Interest' : 'Scheme A Upfront Deduction'}>
-                            {isSchemeB
-                              ? (isTamil ? 'கூடுதல் வட்டி' : 'Extended Interest')
-                              : t('notifications.upfrontInterestDeducted', 'Upfront Interest (Deducted)')}
-                          </p>
-                          <p className="font-bold text-purple-700">
-                            {isSchemeB
-                              ? formatINR(notif.outstandingInterestRupees)
-                              : formatINR(notif.upfrontInterestRupees || 0)}
-                          </p>
-                          <p className="text-[9px] text-slate-400 font-sans">
-                            {isTamil ? 'திரண்ட வட்டி: ₹0.00' : 'Accrued: ₹0.00'}
-                          </p>
-                        </>
+                        isSchemeB ? (
+                          <>
+                            <p className="text-[10px] text-slate-500 font-sans truncate" title="Scheme B Extended Interest">
+                              {t('notifications.interestToBePaid', 'Interest to be Paid')}
+                            </p>
+                            <p className="font-bold text-purple-700">
+                              {formatINR(notif.interestToBePaidRupees ?? notif.outstandingInterestRupees ?? 0)}
+                            </p>
+                            <p className="text-[9px] text-purple-600 font-sans">
+                              {isTamil ? 'கூடுதல் நாட்கள்' : 'Extended Days'}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-[10px] text-slate-500 font-sans truncate" title="Upfront Interest Retained at Disbursement">
+                              {t('notifications.upfrontInterestRetained', 'Upfront Interest (Retained)')}
+                            </p>
+                            <p className="font-bold text-slate-700">
+                              {formatINR(notif.upfrontInterestRupees || 0)}
+                            </p>
+                            <p className="text-[9px] text-slate-400 font-sans">
+                              {isTamil ? 'செலுத்த வேண்டிய வட்டி: ₹0.00' : 'To be Paid: ₹0.00'}
+                            </p>
+                          </>
+                        )
                       ) : (
                         <>
-                          <p className="text-[10px] text-slate-500 font-sans">{t('notifications.accruedInterest', 'Accrued Interest')}</p>
-                          <p className="font-bold text-purple-700">{formatINR(notif.accruedInterestRupees)}</p>
+                          <p className="text-[10px] text-slate-500 font-sans">{t('notifications.interestToBePaid', 'Interest to be Paid')}</p>
+                          <p className="font-bold text-purple-700">
+                            {formatINR(notif.interestToBePaidRupees ?? notif.outstandingInterestRupees ?? notif.accruedInterestRupees ?? 0)}
+                          </p>
+                          {notif.unpaidRenewalPeriods > 0 ? (
+                            <p className="text-[9px] text-amber-600 font-sans font-medium">
+                              ({notif.unpaidRenewalPeriods} {isTamil ? 'தவணைகள்' : 'periods'})
+                            </p>
+                          ) : (
+                            <p className="text-[9px] text-emerald-600 font-sans font-medium">
+                              {isTamil ? 'செலுத்தப்பட்டது' : 'Fully Paid'}
+                            </p>
+                          )}
                         </>
                       )}
                     </div>

@@ -365,8 +365,10 @@
     "message": "செய்தி",
     "principalLent": "வழங்கப்பட்ட அசல்",
     "accruedInterest": "திரண்ட வட்டி",
+    "interestToBePaid": "செலுத்த வேண்டிய வட்டி",
     "totalOutstanding": "மொத்த நிலுவை",
     "upfrontInterestDeducted": "முன் வட்டி (விலக்கப்பட்டது)",
+    "upfrontInterestRetained": "முன் பிடித்த வட்டி (இருப்பு)",
     "penalty": "அபராதம்"
   },
   "ledgers": {
