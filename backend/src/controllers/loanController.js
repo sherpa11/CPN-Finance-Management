@@ -527,6 +527,8 @@ const listLoans = async (req, res, next) => {
       const currentPeriodInterestPaise = loan.currentPeriodInterestPaise || Math.round((loan.outstandingPrincipalPaise * loan.interestRatePercent) / 100);
 
       if (isDailyCollection) {
+        const isSchemeB = loan.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+        const effectiveOutstandingInterestPaise = isSchemeB ? (loan.outstandingInterestPaise || 0) : 0;
         const dailyInstalmentPaise = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor((loan.principalPaise || 0) / loan.totalDurationDays) : Math.floor((loan.principalPaise || 0) / 10));
         const penaltyCalc = calculateDailyPenalty({
           grossPrincipalPaise: loan.grossPrincipalPaise || loan.principalPaise,
@@ -535,13 +537,20 @@ const listLoans = async (req, res, next) => {
           upfrontInterestPaise: loan.upfrontInterestPaise,
           dueDate: loan.dueDate,
           asOfDate: new Date(),
-          isFullyRepaid: loan.outstandingPrincipalPaise === 0,
+          isFullyRepaid: loan.outstandingPrincipalPaise === 0 && effectiveOutstandingInterestPaise === 0,
           fullRepaymentDate: loan.settledDate || null,
           penaltyPaidPaise: loan.penaltyPaidPaise || 0,
           penaltyRatePercent: getLoanDailyPenaltyRate(loan),
         });
+        const totalAmountToClosePaise = loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise;
         return {
           ...loan,
+          accruedInterestPaise: 0,
+          accruedInterestRupees: 0,
+          outstandingInterestPaise: effectiveOutstandingInterestPaise,
+          outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
+          totalOutstandingPaise: loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise,
+          totalOutstandingRupees: toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise),
           renewalCount: loan.renewalCount || 0,
           currentPeriodStartDate: loan.currentPeriodStartDate || loan.startDate,
           currentPeriodDueDate: loan.currentPeriodDueDate || loan.dueDate,
@@ -557,13 +566,13 @@ const listLoans = async (req, res, next) => {
             cumulativePenaltyRupees: toRupees(penaltyCalc.cumulativePenaltyPaise),
             penaltyPaidRupees: toRupees(penaltyCalc.penaltyPaidPaise),
             penaltyOutstandingRupees: toRupees(penaltyCalc.penaltyOutstandingPaise),
-            totalAmountToCloseRupees: toRupees(loan.outstandingPrincipalPaise + loan.outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise),
+            totalAmountToCloseRupees: toRupees(totalAmountToClosePaise),
             dailyRepaymentAmountPaise: penaltyCalc.dailyRepaymentAmountPaise,
             dailyPenaltyPaise: penaltyCalc.dailyPenaltyPaise,
             cumulativePenaltyPaise: penaltyCalc.cumulativePenaltyPaise,
             penaltyPaidPaise: penaltyCalc.penaltyPaidPaise,
             penaltyOutstandingPaise: penaltyCalc.penaltyOutstandingPaise,
-            totalAmountToClosePaise: loan.outstandingPrincipalPaise + loan.outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise,
+            totalAmountToClosePaise,
           },
         };
       }
@@ -649,6 +658,11 @@ const getLoanById = async (req, res, next) => {
     });
 
     const isDailyCollection = loan.vattiType === 'DAILY_COLLECTION' || loan.vattiType === 'MEATER';
+    const isSchemeB = isDailyCollection && loan.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+    const effectiveOutstandingInterestPaise = isDailyCollection
+      ? (isSchemeB ? (loan.outstandingInterestPaise || 0) : 0)
+      : (loan.outstandingInterestPaise || 0);
+
     let penaltyCalc = null;
     if (isDailyCollection) {
       const dailyInstalmentPaise = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor((loan.principalPaise || 0) / loan.totalDurationDays) : Math.floor((loan.principalPaise || 0) / 10));
@@ -659,7 +673,7 @@ const getLoanById = async (req, res, next) => {
         upfrontInterestPaise: loan.upfrontInterestPaise,
         dueDate: loan.dueDate,
         asOfDate: new Date(),
-        isFullyRepaid: loan.outstandingPrincipalPaise === 0,
+        isFullyRepaid: loan.outstandingPrincipalPaise === 0 && effectiveOutstandingInterestPaise === 0,
         fullRepaymentDate: loan.settledDate || null,
         penaltyPaidPaise: loan.penaltyPaidPaise || 0,
         penaltyRatePercent: getLoanDailyPenaltyRate(loan),
@@ -675,13 +689,13 @@ const getLoanById = async (req, res, next) => {
       cumulativePenaltyRupees: toRupees(penaltyCalc.cumulativePenaltyPaise),
       penaltyPaidRupees: toRupees(penaltyCalc.penaltyPaidPaise),
       penaltyOutstandingRupees: toRupees(penaltyCalc.penaltyOutstandingPaise),
-      totalAmountToCloseRupees: toRupees(loan.outstandingPrincipalPaise + loan.outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise),
+      totalAmountToCloseRupees: toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise),
       dailyRepaymentAmountPaise: penaltyCalc.dailyRepaymentAmountPaise,
       dailyPenaltyPaise: penaltyCalc.dailyPenaltyPaise,
       cumulativePenaltyPaise: penaltyCalc.cumulativePenaltyPaise,
       penaltyPaidPaise: penaltyCalc.penaltyPaidPaise,
       penaltyOutstandingPaise: penaltyCalc.penaltyOutstandingPaise,
-      totalAmountToClosePaise: loan.outstandingPrincipalPaise + loan.outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise,
+      totalAmountToClosePaise: loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise,
     } : {
       isPenaltyApplicable: false,
       penaltyRatePercent: 0,
@@ -691,13 +705,13 @@ const getLoanById = async (req, res, next) => {
       cumulativePenaltyRupees: 0,
       penaltyPaidRupees: 0,
       penaltyOutstandingRupees: 0,
-      totalAmountToCloseRupees: toRupees(loan.outstandingPrincipalPaise + loan.outstandingInterestPaise),
+      totalAmountToCloseRupees: toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise),
       dailyRepaymentAmountPaise: 0,
       dailyPenaltyPaise: 0,
       cumulativePenaltyPaise: 0,
       penaltyPaidPaise: 0,
       penaltyOutstandingPaise: 0,
-      totalAmountToClosePaise: loan.outstandingPrincipalPaise + loan.outstandingInterestPaise,
+      totalAmountToClosePaise: loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise,
     };
 
     const todayKolkata = DateTime.now().setZone(CONSTANTS.DEFAULT_TIMEZONE).startOf('day');
@@ -707,6 +721,14 @@ const getLoanById = async (req, res, next) => {
     const currentPeriodInterestPaise = loan.currentPeriodInterestPaise || Math.round((loan.outstandingPrincipalPaise * loan.interestRatePercent) / 100);
 
     const loanObj = loan.toObject ? loan.toObject() : loan;
+    if (isDailyCollection) {
+      loanObj.accruedInterestPaise = 0;
+      loanObj.accruedInterestRupees = 0;
+      loanObj.outstandingInterestPaise = effectiveOutstandingInterestPaise;
+      loanObj.outstandingInterestRupees = toRupees(effectiveOutstandingInterestPaise);
+      loanObj.totalOutstandingPaise = loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise;
+      loanObj.totalOutstandingRupees = toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise);
+    }
     loanObj.penaltyBreakdown = penaltyBreakdown;
     loanObj.renewalCount = loan.renewalCount || 0;
     loanObj.currentPeriodStartDate = loan.currentPeriodStartDate || loan.startDate;
@@ -741,17 +763,21 @@ const getLoanById = async (req, res, next) => {
       penaltyBreakdown,
       liveCalculation: {
         asOfDate: getKolkataDate().toISODate(),
-        liveAccruedInterestRupees: (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY') ? 0 : toRupees(liveCalc.interestPaise),
-        liveAccruedInterestPaise: (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY') ? 0 : liveCalc.interestPaise,
+        liveAccruedInterestRupees: (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY' || isDailyCollection) ? 0 : toRupees(liveCalc.interestPaise),
+        liveAccruedInterestPaise: (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY' || isDailyCollection) ? 0 : liveCalc.interestPaise,
         outstandingPrincipalRupees: toRupees(loan.outstandingPrincipalPaise),
-        outstandingInterestRupees: toRupees(loan.outstandingInterestPaise),
-        totalOutstandingRupees: toRupees(loan.outstandingPrincipalPaise + loan.outstandingInterestPaise),
+        outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
+        totalOutstandingRupees: toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise),
         penaltyBreakdown,
         isPendingOwnerConfirmation: false,
         message: loan.vattiType === 'MONTHLY'
           ? 'Monthly Finance: First month interest deducted upfront. Customer repays full principal within monthly period or pays renewal interest to extend.'
           : loan.vattiType === 'DAILY'
           ? 'Daily Finance: First 10-day interest deducted upfront. Customer repays full principal within 10 days or pays renewal interest to extend.'
+          : isDailyCollection
+          ? (isSchemeB
+            ? 'Daily Collection (Scheme B): First 100 days principal repayment, additional days are scheduled interest. Overdue penalty applies after scheduled maturity.'
+            : 'Daily Collection (Scheme A): Upfront interest deducted at disbursement. Daily repayments are principal only. Accrued interest is ₹0.00. Overdue penalty applies after maturity.')
           : liveCalc.message,
       },
     });

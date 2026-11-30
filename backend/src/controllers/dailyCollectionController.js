@@ -1280,6 +1280,7 @@ const recordDailyCollectionPayment = async (req, res, next) => {
         if (loan) {
           loan.outstandingPrincipalPaise = account.outstandingPrincipalPaise;
           loan.outstandingInterestPaise = account.outstandingInterestPaise;
+          loan.accruedInterestPaise = 0;
           loan.totalPrincipalPaidPaise += principalAllocationPaise;
           loan.totalInterestPaidPaise += interestAllocationPaise;
           if (penaltyAllocationPaise > 0) {
@@ -1456,6 +1457,7 @@ const reverseDailyCollectionPayment = async (req, res, next) => {
         if (loan) {
           loan.outstandingPrincipalPaise = account.outstandingPrincipalPaise;
           loan.outstandingInterestPaise = account.outstandingInterestPaise;
+          loan.accruedInterestPaise = 0;
           loan.totalPrincipalPaidPaise = Math.max(0, loan.totalPrincipalPaidPaise - payment.principalAllocationPaise);
           loan.totalInterestPaidPaise = Math.max(0, loan.totalInterestPaidPaise - payment.interestAllocationPaise);
           if (payment.penaltyAllocationPaise > 0) {

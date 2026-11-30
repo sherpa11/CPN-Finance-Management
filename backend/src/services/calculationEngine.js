@@ -396,7 +396,8 @@ function calculateDailyCollectionSchemeA({
     additionalInterestDays: 0,
     totalDurationDays: duration,
     totalRepaymentPaise,
-    interestPaise: upfrontPaise,
+    interestPaise: 0, // Accrued interest is strictly ₹0.00: upfront interest was deducted at disbursement
+    upfrontInterestPaise: upfrontPaise,
     startDate: startKolkata.toISODate(),
     expectedCompletionDate: expectedCompletionDate.toISODate(),
     schedule,
@@ -645,10 +646,11 @@ function calculateLoanInterest({
           totalPayablePaise: res.totalRepaymentPaise,
           eligibleDays: res.totalDurationDays,
           status: 'ACTIVE',
+          interestPaise: 0, // Scheduled on days 101+, never age-based daily accrued interest
           calculationDetails: {
             startDate: res.startDate,
             asOfDate: res.expectedCompletionDate,
-            formula: 'Scheme B: 100 Principal Days + Additional Interest Days',
+            formula: 'Scheme B: 100 Principal Days + Additional Interest Days (Scheduled)',
           },
         };
       } else {
@@ -665,10 +667,11 @@ function calculateLoanInterest({
           totalPayablePaise: res.totalRepaymentPaise,
           eligibleDays: duration,
           status: 'ACTIVE',
+          interestPaise: 0, // Accrued interest is strictly ₹0.00; upfront interest was deducted at disbursement
           calculationDetails: {
             startDate: res.startDate,
             asOfDate: res.expectedCompletionDate,
-            formula: `Upfront Interest Deduction (${duration} Daily Instalments)`,
+            formula: `Upfront Interest Deduction (${duration} Daily Instalments): Upfront interest retained at disbursement. Accrued interest = ₹0.00.`,
           },
         };
       }
@@ -911,6 +914,28 @@ function calculateRenewalPerformance({
   }
 }
 
+/**
+ * Account-Specific Penalty Rate Resolver for Daily Collection Loans
+ * Uses the saved rate on the particular account; never a hardcoded 2%.
+ */
+function getLoanDailyPenaltyRate(loan) {
+  if (!loan) return 10.0;
+  if (loan.overduePenaltyRate !== undefined && loan.overduePenaltyRate !== null && !isNaN(loan.overduePenaltyRate) && Number(loan.overduePenaltyRate) > 0) {
+    return Number(loan.overduePenaltyRate);
+  }
+  if (loan.penaltyRatePercent !== undefined && loan.penaltyRatePercent !== null && Number(loan.penaltyRatePercent) > 0 && Number(loan.penaltyRatePercent) !== 2.0) {
+    return Number(loan.penaltyRatePercent);
+  }
+  if (loan.interestRatePercent !== undefined && loan.interestRatePercent !== null && Number(loan.interestRatePercent) > 0) {
+    return Number(loan.interestRatePercent);
+  }
+  if (loan.upfrontInterestPaise > 0 && (loan.grossPrincipalPaise > 0 || loan.principalPaise > 0)) {
+    const gross = loan.grossPrincipalPaise || loan.principalPaise;
+    return Number(((loan.upfrontInterestPaise / gross) * 100).toFixed(4));
+  }
+  return 10.0;
+}
+
 module.exports = {
   toPaise,
   toRupees,
@@ -923,6 +948,7 @@ module.exports = {
   calculateDailyCollectionSchemeB,
   calculateLoanInterest,
   calculateDailyPenalty,
+  getLoanDailyPenaltyRate,
   validateAndAllocatePayment,
   calculateLegacyMonthlyDates,
   calculateLegacyDailyDates,

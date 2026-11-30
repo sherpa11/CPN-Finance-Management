@@ -48,6 +48,18 @@ const notificationSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    upfrontInterestPaise: {
+      type: Number,
+      default: 0,
+    },
+    penaltyOutstandingPaise: {
+      type: Number,
+      default: 0,
+    },
+    scheme: {
+      type: String,
+      default: '',
+    },
     accruedInterestPaise: {
       type: Number,
       default: 0,

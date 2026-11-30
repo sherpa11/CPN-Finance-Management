@@ -362,7 +362,12 @@
     "noNotifications": "No active notifications.",
     "time": "Time",
     "priority": "Priority",
-    "message": "Message"
+    "message": "Message",
+    "principalLent": "Principal Lent",
+    "accruedInterest": "Accrued Interest",
+    "totalOutstanding": "Total Outstanding",
+    "upfrontInterestDeducted": "Upfront Interest (Deducted)",
+    "penalty": "Penalty"
   },
   "ledgers": {
     "title": "Customer Financial Ledgers",

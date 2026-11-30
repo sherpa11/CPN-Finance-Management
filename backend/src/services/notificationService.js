@@ -15,7 +15,7 @@ const Loan = require('../models/Loan');
 const Customer = require('../models/Customer');
 const Notification = require('../models/Notification');
 const CalculationConfiguration = require('../models/CalculationConfiguration');
-const { calculateLoanInterest } = require('./calculationEngine');
+const { calculateLoanInterest, calculateDailyPenalty, getLoanDailyPenaltyRate } = require('./calculationEngine');
 const CONSTANTS = require('../config/constants');
 
 const TIMEZONE = CONSTANTS.DEFAULT_TIMEZONE;
@@ -51,16 +51,69 @@ async function evaluateDueNotifications() {
     const customer = loan.customerId;
     if (!customer) continue;
 
-    // Recalculate up-to-date accrued interest for active/overdue loans
-    let accruedInterestPaise = loan.accruedInterestPaise || 0;
-    if (loan.status === CONSTANTS.LOAN_STATUS.ACTIVE || loan.status === CONSTANTS.LOAN_STATUS.OVERDUE) {
-      if (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY') {
+    // Due date comparison in Asia/Kolkata
+    const dueKolkata = DateTime.fromJSDate(loan.dueDate, { zone: TIMEZONE }).startOf('day');
+    const diffDays = Math.round(dueKolkata.diff(today, 'days').days); // >0 upcoming, 0 today, <0 overdue
+
+    const isDailyCollection = loan.vattiType === 'DAILY_COLLECTION' || loan.vattiType === 'MEATER';
+    const isMonthlyOrDaily = loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY';
+
+    let accruedInterestPaise = 0;
+    let outstandingInterestPaise = 0;
+    let penaltyOutstandingPaise = 0;
+    let dcScheme = '';
+
+    if (isDailyCollection) {
+      // Daily Collection Rules:
+      // Scheme A (Upfront Deduction): Upfront interest was deducted at disbursement.
+      // There is NO elapsed-time accrued interest. Accrued interest is strictly ₹0.00.
+      // Outstanding interest is strictly ₹0.00.
+      // Scheme B (Extended Days): Days 101+ are scheduled additional interest days.
+      // Outstanding interest is remaining unpaid scheduled extended-day interest only (NOT compounding or age-based).
+      const isSchemeB = loan.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+      dcScheme = isSchemeB ? 'EXTENDED_DAYS' : 'UPFRONT_DEDUCTION';
+
+      if (isSchemeB) {
+        const dailyInstalment = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor((loan.principalPaise || 0) / 100) : 0);
+        const addDays = loan.calculationConfigSnapshot?.additionalInterestDays || 10;
+        const totalExtendedInterest = addDays * dailyInstalment;
+        outstandingInterestPaise = Math.max(0, totalExtendedInterest - (loan.totalInterestPaidPaise || 0));
+        accruedInterestPaise = 0; // Not elapsed-time interest
+      } else {
+        accruedInterestPaise = 0;
+        outstandingInterestPaise = 0;
+      }
+
+      // Calculate account-specific overdue penalty if overdue
+      if (diffDays < 0 && loan.status !== CONSTANTS.LOAN_STATUS.SETTLED && (loan.outstandingPrincipalPaise > 0 || outstandingInterestPaise > 0)) {
+        const dailyInstalmentPaise = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor((loan.principalPaise || 0) / loan.totalDurationDays) : Math.floor((loan.principalPaise || 0) / 10));
+        const penaltyCalc = calculateDailyPenalty({
+          grossPrincipalPaise: loan.grossPrincipalPaise || loan.principalPaise,
+          dailyRepaymentAmountPaise: dailyInstalmentPaise,
+          totalDurationDays: loan.totalDurationDays,
+          upfrontInterestPaise: loan.upfrontInterestPaise,
+          dueDate: loan.dueDate,
+          asOfDate: today.toJSDate(),
+          isFullyRepaid: loan.outstandingPrincipalPaise === 0 && outstandingInterestPaise === 0,
+          fullRepaymentDate: loan.settledDate || null,
+          penaltyPaidPaise: loan.penaltyPaidPaise || 0,
+          penaltyRatePercent: getLoanDailyPenaltyRate(loan),
+        });
+        penaltyOutstandingPaise = penaltyCalc ? penaltyCalc.penaltyOutstandingPaise : 0;
+      }
+
+      // Heal derived fields on the loan model so they never store phantom accrued interest
+      loan.accruedInterestPaise = accruedInterestPaise;
+      loan.outstandingInterestPaise = outstandingInterestPaise;
+      loan.penaltyOutstandingPaise = penaltyOutstandingPaise;
+    } else if (loan.status === CONSTANTS.LOAN_STATUS.ACTIVE || loan.status === CONSTANTS.LOAN_STATUS.OVERDUE) {
+      if (isMonthlyOrDaily) {
         // Renewal Workflow: First month / 10-day interest is deducted upfront.
         // Renewals are paid as renewal interest. Ongoing outstanding interest does not compound or accumulate.
         accruedInterestPaise = loan.totalInterestPaidPaise || 0;
         loan.accruedInterestPaise = accruedInterestPaise;
         loan.outstandingInterestPaise = 0;
-      } else if (loan.vattiType !== CONSTANTS.VATTI_TYPES.MEATER) {
+      } else {
         const calc = calculateLoanInterest({
           vattiType: loan.vattiType,
           principalPaise: loan.outstandingPrincipalPaise,
@@ -77,12 +130,13 @@ async function evaluateDueNotifications() {
     }
 
     const outstandingPrincipalPaise = loan.outstandingPrincipalPaise || 0;
-    const outstandingInterestPaise = loan.outstandingInterestPaise || 0;
-    const totalOutstandingPaise = outstandingPrincipalPaise + outstandingInterestPaise;
-
-    // Due date comparison in Asia/Kolkata
-    const dueKolkata = DateTime.fromJSDate(loan.dueDate, { zone: TIMEZONE }).startOf('day');
-    const diffDays = Math.round(dueKolkata.diff(today, 'days').days); // >0 upcoming, 0 today, <0 overdue
+    // Total Outstanding Formula:
+    // Scheme A: Unpaid Scheduled Principal + Outstanding Penalty
+    // Scheme B: Unpaid Scheduled Principal + Unpaid Extended Interest + Outstanding Penalty
+    // Other loans: Outstanding Principal + Outstanding Interest
+    const totalOutstandingPaise = isDailyCollection
+      ? (outstandingPrincipalPaise + outstandingInterestPaise + penaltyOutstandingPaise)
+      : (outstandingPrincipalPaise + (loan.outstandingInterestPaise || 0));
 
     let category = null;
 
@@ -114,6 +168,9 @@ async function evaluateDueNotifications() {
     if (existing) {
       // Update financial values in case payments or accruals occurred
       existing.principalPaise = loan.principalPaise;
+      existing.upfrontInterestPaise = loan.upfrontInterestPaise || 0;
+      existing.penaltyOutstandingPaise = penaltyOutstandingPaise;
+      existing.scheme = dcScheme;
       existing.accruedInterestPaise = accruedInterestPaise;
       existing.outstandingPrincipalPaise = outstandingPrincipalPaise;
       existing.outstandingInterestPaise = outstandingInterestPaise;
@@ -137,6 +194,9 @@ async function evaluateDueNotifications() {
         loanCode: loan.loanId,
         vattiType: loan.vattiType,
         principalPaise: loan.principalPaise,
+        upfrontInterestPaise: loan.upfrontInterestPaise || 0,
+        penaltyOutstandingPaise,
+        scheme: dcScheme,
         accruedInterestPaise,
         outstandingPrincipalPaise,
         outstandingInterestPaise,

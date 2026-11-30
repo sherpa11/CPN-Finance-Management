@@ -12,9 +12,11 @@ import {
   Check,
 } from 'lucide-react';
 import { formatINR, formatDate, getFinanceBadge } from '../utils/formatters';
+import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
 export default function Notifications({ onNavigate, onOpenCollection }) {
+  const { t, isTamil } = useLanguage();
   const [notifications, setNotifications] = useState([]);
   const [category, setCategory] = useState('ALL');
   const [stats, setStats] = useState({ upcoming: 0, dueToday: 0, overdue: 0, completed: 0, totalActive: 0 });
@@ -203,6 +205,8 @@ export default function Notifications({ onNavigate, onOpenCollection }) {
             const isOverdue = notif.category === 'OVERDUE';
             const isDueToday = notif.category === 'DUE_TODAY';
             const isCompleted = notif.category === 'COMPLETED';
+            const isDC = notif.vattiType === 'DAILY_COLLECTION' || notif.financeType === 'DAILY COLLECTION' || notif.vattiType === 'MEATER';
+            const isSchemeB = notif.scheme === 'EXTENDED_DAYS';
 
             return (
               <div
@@ -254,18 +258,43 @@ export default function Notifications({ onNavigate, onOpenCollection }) {
                   {/* Middle Column: Financial Balances */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 font-mono text-xs text-left sm:text-right bg-slate-50 md:bg-transparent p-3 md:p-0 rounded-lg">
                     <div>
-                      <p className="text-[10px] text-slate-500 font-sans">Principal Lent</p>
+                      <p className="text-[10px] text-slate-500 font-sans">{t('notifications.principalLent', 'Principal Lent')}</p>
                       <p className="font-bold text-slate-800">{formatINR(notif.principalRupees)}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] text-slate-500 font-sans">Accrued Interest</p>
-                      <p className="font-bold text-purple-700">{formatINR(notif.accruedInterestRupees)}</p>
+                      {isDC ? (
+                        <>
+                          <p className="text-[10px] text-slate-500 font-sans truncate" title={isSchemeB ? 'Scheme B Extended Interest' : 'Scheme A Upfront Deduction'}>
+                            {isSchemeB
+                              ? (isTamil ? 'கூடுதல் வட்டி' : 'Extended Interest')
+                              : t('notifications.upfrontInterestDeducted', 'Upfront Interest (Deducted)')}
+                          </p>
+                          <p className="font-bold text-purple-700">
+                            {isSchemeB
+                              ? formatINR(notif.outstandingInterestRupees)
+                              : formatINR(notif.upfrontInterestRupees || 0)}
+                          </p>
+                          <p className="text-[9px] text-slate-400 font-sans">
+                            {isTamil ? 'திரண்ட வட்டி: ₹0.00' : 'Accrued: ₹0.00'}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-[10px] text-slate-500 font-sans">{t('notifications.accruedInterest', 'Accrued Interest')}</p>
+                          <p className="font-bold text-purple-700">{formatINR(notif.accruedInterestRupees)}</p>
+                        </>
+                      )}
                     </div>
                     <div>
-                      <p className="text-[10px] text-slate-500 font-sans">Total Outstanding</p>
+                      <p className="text-[10px] text-slate-500 font-sans">{t('notifications.totalOutstanding', 'Total Outstanding')}</p>
                       <p className={`font-bold text-sm ${isCompleted ? 'text-emerald-700' : 'text-rose-700'}`}>
                         {formatINR(notif.totalOutstandingRupees)}
                       </p>
+                      {isDC && notif.penaltyOutstandingRupees > 0 && (
+                        <p className="text-[10px] text-rose-600 font-semibold font-sans">
+                          + {t('notifications.penalty', 'Penalty')}: {formatINR(notif.penaltyOutstandingRupees)}
+                        </p>
+                      )}
                     </div>
                   </div>
 

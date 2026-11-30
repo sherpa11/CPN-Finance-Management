@@ -362,7 +362,12 @@
     "noNotifications": "செயலில் உள்ள அறிவிப்புகள் இல்லை.",
     "time": "நேரம்",
     "priority": "முன்னுரிமை",
-    "message": "செய்தி"
+    "message": "செய்தி",
+    "principalLent": "வழங்கப்பட்ட அசல்",
+    "accruedInterest": "திரண்ட வட்டி",
+    "totalOutstanding": "மொத்த நிலுவை",
+    "upfrontInterestDeducted": "முன் வட்டி (விலக்கப்பட்டது)",
+    "penalty": "அபராதம்"
   },
   "ledgers": {
     "title": "வாடிக்கையாளர் கணக்கு ஏடு (Customer Ledgers)",

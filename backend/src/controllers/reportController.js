@@ -157,9 +157,16 @@ const getMonthlyReport = async (req, res, next) => {
     const totalPenaltyCollectedPaise = collections.reduce((sum, c) => sum + (c.penaltyAllocationPaise || 0), 0);
     const totalCollectionPaise = totalPrincipalCollectedPaise + totalInterestCollectedPaise + totalPenaltyCollectedPaise;
 
-    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + l.outstandingPrincipalPaise, 0);
-    const outstandingInterestPaise = activeLoans.reduce((sum, l) => sum + l.outstandingInterestPaise, 0);
-    const totalAccruedInterestPaise = activeLoans.reduce((sum, l) => sum + (l.accruedInterestPaise || 0), 0);
+    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + (l.outstandingPrincipalPaise || 0), 0);
+    const outstandingInterestPaise = activeLoans.reduce((sum, l) => {
+      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
+      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+      return sum + (isDC ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0) : (l.outstandingInterestPaise || 0));
+    }, 0);
+    const totalAccruedInterestPaise = activeLoans.reduce((sum, l) => {
+      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
+      return sum + (isDC ? 0 : (l.accruedInterestPaise || 0));
+    }, 0);
 
     // Finance Type Breakdown (Monthly, Daily, Daily Collection)
     const vattiTypes = ['MONTHLY', 'DAILY', 'DAILY_COLLECTION'];
@@ -241,8 +248,12 @@ const getYearlyReport = async (req, res, next) => {
     const totalInterestCollectedPaise = collections.reduce((sum, c) => sum + c.interestAllocationPaise, 0);
     const totalPenaltyCollectedPaise = collections.reduce((sum, c) => sum + (c.penaltyAllocationPaise || 0), 0);
 
-    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + l.outstandingPrincipalPaise, 0);
-    const outstandingInterestPaise = activeLoans.reduce((sum, l) => sum + l.outstandingInterestPaise, 0);
+    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + (l.outstandingPrincipalPaise || 0), 0);
+    const outstandingInterestPaise = activeLoans.reduce((sum, l) => {
+      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
+      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+      return sum + (isDC ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0) : (l.outstandingInterestPaise || 0));
+    }, 0);
 
     res.json({
       success: true,

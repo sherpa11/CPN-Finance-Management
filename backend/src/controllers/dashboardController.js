@@ -51,9 +51,31 @@ const getDashboardData = async (req, res, next) => {
             totalPrincipalLentPaise: { $sum: { $ifNull: ['$netDisbursementPaise', '$principalPaise'] } },
             totalPrincipalPaidPaise: { $sum: '$totalPrincipalPaidPaise' },
             totalInterestPaidPaise: { $sum: '$totalInterestPaidPaise' },
-            totalAccruedInterestPaise: { $sum: '$accruedInterestPaise' },
+            totalAccruedInterestPaise: {
+              $sum: {
+                $cond: [
+                  { $in: ['$vattiType', ['DAILY_COLLECTION', 'MEATER']] },
+                  0,
+                  '$accruedInterestPaise'
+                ]
+              }
+            },
             totalOutstandingPrincipalPaise: { $sum: '$outstandingPrincipalPaise' },
-            totalOutstandingInterestPaise: { $sum: '$outstandingInterestPaise' },
+            totalOutstandingInterestPaise: {
+              $sum: {
+                $cond: [
+                  { $in: ['$vattiType', ['DAILY_COLLECTION', 'MEATER']] },
+                  {
+                    $cond: [
+                      { $eq: ['$calculationConfigSnapshot.scheme', 'EXTENDED_DAYS'] },
+                      '$outstandingInterestPaise',
+                      0
+                    ]
+                  },
+                  '$outstandingInterestPaise'
+                ]
+              }
+            },
           },
         },
       ]),
@@ -209,18 +231,23 @@ const getDashboardData = async (req, res, next) => {
     const formatLoanItem = (l) => {
       const dueKolkata = DateTime.fromJSDate(new Date(l.dueDate), { zone: TIMEZONE }).startOf('day');
       const diffDays = Math.round(dueKolkata.diff(today, 'days').days);
-      const displayType = (l.vattiType === 'MEATER' || l.vattiType === 'DAILY_COLLECTION') ? 'DAILY COLLECTION' : l.vattiType;
+      const isDC = l.vattiType === 'MEATER' || l.vattiType === 'DAILY_COLLECTION';
+      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+      const effectiveOutstandingInterestPaise = isDC
+        ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0)
+        : (l.outstandingInterestPaise || 0);
+      const displayType = isDC ? 'DAILY COLLECTION' : l.vattiType;
       return {
         id: l._id,
         loanId: l.loanId,
         customerName: l.customerName,
         customerMobile: l.customerMobile,
         financeType: displayType,
-        vattiType: l.vattiType,
+        vattiType: isDC ? 'DAILY_COLLECTION' : l.vattiType,
         principalRupees: toRupees(l.principalPaise),
         outstandingPrincipalRupees: toRupees(l.outstandingPrincipalPaise),
-        outstandingInterestRupees: toRupees(l.outstandingInterestPaise),
-        totalOutstandingRupees: toRupees(l.outstandingPrincipalPaise + l.outstandingInterestPaise),
+        outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
+        totalOutstandingRupees: toRupees(l.outstandingPrincipalPaise + effectiveOutstandingInterestPaise),
         dueDate: l.dueDate,
         daysRemainingOrOverdue: diffDays,
         settledDate: l.settledDate,

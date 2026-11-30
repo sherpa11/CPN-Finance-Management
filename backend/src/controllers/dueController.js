@@ -117,6 +117,11 @@ const getDuesList = async (req, res, next) => {
       // Monthly Finance & Daily Finance strictly have NO penalty under any circumstances (renewal workflows).
       // Only Daily Collection (DC / 70-day, 100-day) has account-specific penalty starting on Day D+1.
       const isDcWithPenalty = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
+      const isSchemeB = isDcWithPenalty && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
+      const effectiveOutstandingInterestPaise = isDcWithPenalty
+        ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0)
+        : (l.outstandingInterestPaise || 0);
+      const effectiveAccruedInterestRupees = isDcWithPenalty ? 0 : toRupees(l.accruedInterestPaise);
 
       let penaltyCalc = null;
       if (isDcWithPenalty) {
@@ -128,7 +133,7 @@ const getDuesList = async (req, res, next) => {
           upfrontInterestPaise: l.upfrontInterestPaise,
           dueDate: l.dueDate,
           asOfDate: today.toJSDate(),
-          isFullyRepaid: l.outstandingPrincipalPaise === 0,
+          isFullyRepaid: l.outstandingPrincipalPaise === 0 && effectiveOutstandingInterestPaise === 0,
           fullRepaymentDate: l.settledDate || null,
           penaltyPaidPaise: l.penaltyPaidPaise || 0,
           penaltyRatePercent: getLoanDailyPenaltyRate(l),
@@ -136,7 +141,8 @@ const getDuesList = async (req, res, next) => {
       }
 
       const penaltyOutstandingRupees = penaltyCalc ? toRupees(penaltyCalc.penaltyOutstandingPaise) : 0;
-      const totalAmountToCloseRupees = toRupees(l.outstandingPrincipalPaise + l.outstandingInterestPaise + (penaltyCalc ? penaltyCalc.penaltyOutstandingPaise : 0));
+      const totalOutstandingPaise = l.outstandingPrincipalPaise + effectiveOutstandingInterestPaise;
+      const totalAmountToCloseRupees = toRupees(totalOutstandingPaise + (penaltyCalc ? penaltyCalc.penaltyOutstandingPaise : 0));
 
       return {
         id: l._id,
@@ -149,10 +155,10 @@ const getDuesList = async (req, res, next) => {
         vattiType: (l.vattiType === 'MEATER' || l.vattiType === 'DAILY_COLLECTION') ? 'DAILY_COLLECTION' : l.vattiType,
         principalRupees: toRupees(l.principalPaise),
         interestRatePercent: l.interestRatePercent,
-        accruedInterestRupees: toRupees(l.accruedInterestPaise),
+        accruedInterestRupees: effectiveAccruedInterestRupees,
         outstandingPrincipalRupees: toRupees(l.outstandingPrincipalPaise),
-        outstandingInterestRupees: toRupees(l.outstandingInterestPaise),
-        totalOutstandingRupees: toRupees(l.outstandingPrincipalPaise + l.outstandingInterestPaise),
+        outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
+        totalOutstandingRupees: toRupees(totalOutstandingPaise),
         penaltyOutstandingRupees,
         totalAmountToCloseRupees,
         renewalCount: l.renewalCount || 0,

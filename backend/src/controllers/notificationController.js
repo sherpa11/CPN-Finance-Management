@@ -32,31 +32,38 @@ const listNotifications = async (req, res, next) => {
       .limit(Number(limit))
       .lean();
 
-    const formatted = notifications.map((n) => ({
-      id: n._id,
-      notificationId: n.notificationId,
-      category: n.category,
-      customerId: n.customerId,
-      loanId: n.loanId,
-      customerName: n.customerName,
-      mobileNumber: n.mobileNumber,
-      loanCode: n.loanCode,
-      financeType: n.vattiType,
-      vattiType: n.vattiType,
-      principalRupees: toRupees(n.principalPaise),
-      accruedInterestRupees: toRupees(n.accruedInterestPaise),
-      outstandingPrincipalRupees: toRupees(n.outstandingPrincipalPaise),
-      outstandingInterestRupees: toRupees(n.outstandingInterestPaise),
-      totalOutstandingRupees: toRupees(n.totalOutstandingPaise),
-      dueDate: n.dueDate,
-      daysRemainingOrOverdue: n.daysRemainingOrOverdue,
-      status: n.status,
-      acknowledgedAt: n.acknowledgedAt,
-      acknowledgedBy: n.acknowledgedBy,
-      resolvedAt: n.resolvedAt,
-      resolvedReason: n.resolvedReason,
-      createdAt: n.createdAt,
-    }));
+    const formatted = notifications.map((n) => {
+      const isDailyCollection = n.vattiType === 'DAILY_COLLECTION' || n.vattiType === 'MEATER';
+      const isSchemeB = n.scheme === 'EXTENDED_DAYS';
+      return {
+        id: n._id,
+        notificationId: n.notificationId,
+        category: n.category,
+        customerId: n.customerId,
+        loanId: n.loanId,
+        customerName: n.customerName,
+        mobileNumber: n.mobileNumber,
+        loanCode: n.loanCode,
+        financeType: (n.vattiType === 'MEATER' || n.vattiType === 'DAILY_COLLECTION') ? 'DAILY COLLECTION' : n.vattiType,
+        vattiType: (n.vattiType === 'MEATER' || n.vattiType === 'DAILY_COLLECTION') ? 'DAILY_COLLECTION' : n.vattiType,
+        scheme: n.scheme || '',
+        principalRupees: toRupees(n.principalPaise),
+        upfrontInterestRupees: toRupees(n.upfrontInterestPaise || 0),
+        penaltyOutstandingRupees: toRupees(n.penaltyOutstandingPaise || 0),
+        accruedInterestRupees: isDailyCollection ? 0 : toRupees(n.accruedInterestPaise),
+        outstandingPrincipalRupees: toRupees(n.outstandingPrincipalPaise),
+        outstandingInterestRupees: isDailyCollection ? (isSchemeB ? toRupees(n.outstandingInterestPaise) : 0) : toRupees(n.outstandingInterestPaise),
+        totalOutstandingRupees: toRupees(n.totalOutstandingPaise),
+        dueDate: n.dueDate,
+        daysRemainingOrOverdue: n.daysRemainingOrOverdue,
+        status: n.status,
+        acknowledgedAt: n.acknowledgedAt,
+        acknowledgedBy: n.acknowledgedBy,
+        resolvedAt: n.resolvedAt,
+        resolvedReason: n.resolvedReason,
+        createdAt: n.createdAt,
+      };
+    });
 
     res.json({
       success: true,
