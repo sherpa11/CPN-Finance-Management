@@ -1956,12 +1956,244 @@ const getDailyCollectionReports = async (req, res, next) => {
   }
 };
 
+/**
+ * Delete / Reverse Daily Collection Account
+ * Safeguards:
+ * - If 0 payments recorded: Safe hard delete of duplicate account, rolls back initial disbursement and upfront interest, restores customer aggregates.
+ * - If payments exist: Controlled reversal and archive workflow, reverses payments and upfront interest, restores cash in hand, marks status CANCELLED.
+ */
+const deleteDailyCollectionAccount = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const account = await DailyCollectionAccount.findById(id);
+    if (!account) {
+      return res.status(404).json({ success: false, message: 'Daily Collection account not found.' });
+    }
+
+    if (account.status === 'CANCELLED' || account.status === 'REVERSED') {
+      return res.status(400).json({ success: false, message: 'This Daily Collection account is already cancelled or reversed.' });
+    }
+
+    const reason = (req.body && req.body.reason && req.body.reason.trim()) || 'Daily Collection account deleted/reversed by admin';
+
+    // Check for existing payments
+    const payments = await DailyCollectionPayment.find({
+      collectionAccountId: account._id,
+      status: { $ne: CONSTANTS.PAYMENT_STATUS.REVERSED },
+    });
+
+    const isCleanDelete = payments.length === 0 && (account.totalCollectedPaise || 0) === 0;
+
+    const result = await runInTransaction(async (session) => {
+      const customer = await Customer.findById(account.customerId);
+
+      if (isCleanDelete) {
+        // CASE A: CLEAN SAFE DELETE (No dependent payment records)
+        // 1. Remove/Reverse linked upfront collection and its transaction
+        if (account.upfrontCollectionId) {
+          const upfrontCol = await Collection.findById(account.upfrontCollectionId);
+          if (upfrontCol) {
+            await Transaction.deleteMany({ collectionId: upfrontCol._id }, session ? { session } : undefined);
+            await Collection.findByIdAndDelete(upfrontCol._id, session ? { session } : undefined);
+          }
+        }
+        await Collection.deleteMany(
+          {
+            $or: [
+              { loanCode: account.accountId },
+              { idempotencyKey: `UPFRONT-${account.accountId}` },
+              { idempotencyKey: { $regex: new RegExp(`^UPFRONT-${account.accountId}`) } },
+            ],
+          },
+          session ? { session } : undefined
+        );
+
+        // 2. Remove disbursement transaction
+        await Transaction.deleteMany(
+          {
+            referenceId: account.accountId,
+            type: CONSTANTS.TRANSACTION_TYPES.DISBURSEMENT,
+          },
+          session ? { session } : undefined
+        );
+
+        // 3. Restore customer totals
+        if (customer) {
+          customer.totalLentPaise = Math.max(0, (customer.totalLentPaise || 0) - (account.grossPrincipalPaise || 0));
+          customer.outstandingPrincipalPaise = Math.max(0, (customer.outstandingPrincipalPaise || 0) - (account.outstandingPrincipalPaise || 0));
+          customer.totalInterestPaidPaise = Math.max(0, (customer.totalInterestPaidPaise || 0) - (account.upfrontInterestPaise || 0));
+          customer.activeLoanCount = Math.max(0, (customer.activeLoanCount || 1) - 1);
+          await customer.save(session ? { session } : undefined);
+        }
+
+        // 4. Remove linked Loan record if created
+        await Loan.deleteMany(
+          {
+            $or: [
+              { dailyCollectionAccountId: account._id },
+              { loanId: account.accountId },
+            ],
+          },
+          session ? { session } : undefined
+        );
+
+        // 5. Delete the Daily Collection Account document
+        await DailyCollectionAccount.findByIdAndDelete(account._id, session ? { session } : undefined);
+
+        return { actionType: 'HARD_DELETE', accountId: account.accountId };
+      } else {
+        // CASE B: CONTROLLED REVERSAL & ARCHIVE (Payments exist)
+        // 1. Reverse all active payments
+        for (const payment of payments) {
+          payment.status = CONSTANTS.PAYMENT_STATUS.REVERSED;
+          payment.reversedAt = new Date();
+          payment.reversedBy = req.user?.username || 'admin';
+          payment.reversalReason = `Account ${account.accountId} deleted: ${reason}`;
+          await payment.save(session ? { session } : undefined);
+
+          // Create compensating reversal transaction for this payment
+          const revTxnId = await generateTransactionId();
+          const revTxn = new Transaction({
+            transactionId: revTxnId,
+            customerId: account.customerId,
+            date: new Date(),
+            type: CONSTANTS.TRANSACTION_TYPES.REVERSAL,
+            principalDebitPaise: payment.principalPaidPaise || 0,
+            principalCreditPaise: 0,
+            interestDebitPaise: payment.interestPaidPaise || 0,
+            interestCreditPaise: 0,
+            penaltyDebitPaise: payment.penaltyPaidPaise || 0,
+            penaltyCreditPaise: 0,
+            balancePrincipalPaise: account.grossPrincipalPaise,
+            balanceInterestPaise: 0,
+            balancePenaltyPaise: 0,
+            balanceTotalPaise: account.grossPrincipalPaise,
+            referenceId: payment.paymentId,
+            remarks: `REVERSAL of payment ${payment.paymentId} on account ${account.accountId}: ${reason}`,
+            performedBy: req.user?.username || 'admin',
+          });
+          await revTxn.save(session ? { session } : undefined);
+        }
+
+        // 2. Reverse linked upfront collection if exists
+        if (account.upfrontCollectionId) {
+          const upfrontCol = await Collection.findById(account.upfrontCollectionId);
+          if (upfrontCol && upfrontCol.status !== CONSTANTS.COLLECTION_STATUS.REVERSED) {
+            upfrontCol.status = CONSTANTS.COLLECTION_STATUS.REVERSED;
+            const revTxnId = await generateTransactionId();
+            upfrontCol.reversal = {
+              reversedAt: new Date(),
+              reversedBy: req.user?.username || 'admin',
+              reason: `Account ${account.accountId} reversed: ${reason}`,
+              reversalTransactionId: revTxnId,
+            };
+            await upfrontCol.save(session ? { session } : undefined);
+
+            const revColTxn = new Transaction({
+              transactionId: revTxnId,
+              customerId: account.customerId,
+              collectionId: upfrontCol._id,
+              date: new Date(),
+              type: CONSTANTS.TRANSACTION_TYPES.REVERSAL,
+              principalDebitPaise: 0,
+              principalCreditPaise: 0,
+              interestDebitPaise: upfrontCol.interestAllocationPaise || upfrontCol.totalAmountPaise,
+              interestCreditPaise: 0,
+              penaltyDebitPaise: 0,
+              penaltyCreditPaise: 0,
+              balancePrincipalPaise: account.outstandingPrincipalPaise,
+              balanceInterestPaise: 0,
+              balanceTotalPaise: account.outstandingPrincipalPaise,
+              referenceId: upfrontCol.receiptNumber,
+              remarks: `REVERSAL of upfront interest [${upfrontCol.receiptNumber}] for DC ${account.accountId}: ${reason}`,
+              performedBy: req.user?.username || 'admin',
+            });
+            await revColTxn.save(session ? { session } : undefined);
+          }
+        }
+
+        // 3. Create disbursement reversal transaction
+        const revDisbTxnId = await generateTransactionId();
+        const revDisbTxn = new Transaction({
+          transactionId: revDisbTxnId,
+          customerId: account.customerId,
+          date: new Date(),
+          type: CONSTANTS.TRANSACTION_TYPES.REVERSAL,
+          principalDebitPaise: 0,
+          principalCreditPaise: account.grossPrincipalPaise,
+          interestDebitPaise: 0,
+          interestCreditPaise: 0,
+          balancePrincipalPaise: 0,
+          balanceInterestPaise: 0,
+          balanceTotalPaise: 0,
+          referenceId: account.accountId,
+          remarks: `REVERSAL of Daily Collection disbursement [${account.accountId}]: ${reason}`,
+          performedBy: req.user?.username || 'admin',
+        });
+        await revDisbTxn.save(session ? { session } : undefined);
+
+        // 4. Mark account as CANCELLED and reset balances
+        account.status = 'CANCELLED';
+        account.outstandingPrincipalPaise = 0;
+        account.remarks = (account.remarks ? `${account.remarks} | ` : '') + `Cancelled/Reversed: ${reason}`;
+        await account.save(session ? { session } : undefined);
+
+        // 5. Update customer totals
+        if (customer) {
+          customer.totalLentPaise = Math.max(0, (customer.totalLentPaise || 0) - (account.grossPrincipalPaise || 0));
+          customer.outstandingPrincipalPaise = Math.max(0, (customer.outstandingPrincipalPaise || 0) - (account.outstandingPrincipalPaise || 0));
+          customer.totalPrincipalPaidPaise = Math.max(0, (customer.totalPrincipalPaidPaise || 0) - (account.principalPaidPaise || 0));
+          customer.totalInterestPaidPaise = Math.max(0, (customer.totalInterestPaidPaise || 0) - (account.upfrontInterestPaise || 0));
+          customer.activeLoanCount = Math.max(0, (customer.activeLoanCount || 1) - 1);
+          await customer.save(session ? { session } : undefined);
+        }
+
+        // 6. Mark linked Loan record as CANCELLED
+        await Loan.updateMany(
+          {
+            $or: [
+              { dailyCollectionAccountId: account._id },
+              { loanId: account.accountId },
+            ],
+          },
+          { status: 'CANCELLED', outstandingPrincipalPaise: 0 },
+          session ? { session } : undefined
+        );
+
+        return { actionType: 'REVERSAL', accountId: account.accountId };
+      }
+    });
+
+    invalidateDashboardCache();
+
+    await logAuditEvent({
+      action: result.actionType === 'HARD_DELETE' ? 'DELETE_DAILY_COLLECTION_ACCOUNT' : 'REVERSE_DAILY_COLLECTION_ACCOUNT',
+      entityType: 'DAILY_COLLECTION',
+      entityId: account._id,
+      performedBy: req.user?.username || 'admin',
+      ipAddress: req.ip,
+      details: `${result.actionType === 'HARD_DELETE' ? 'Clean deletion' : 'Controlled reversal'} of Daily Collection account ${account.accountId} for customer ${account.customerName}. Reason: ${reason}`,
+    });
+
+    res.status(200).json({
+      success: true,
+      actionType: result.actionType,
+      message: result.actionType === 'HARD_DELETE'
+        ? `Daily Collection account ${account.accountId} deleted successfully.`
+        : `Daily Collection account ${account.accountId} and dependent records safely reversed and archived.`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   previewDailyCollection,
   createDailyCollectionAccount,
   getDailyCollectionAccounts,
   getDailyCollectionAccountById,
   updateDailyCollectionAccount,
+  deleteDailyCollectionAccount,
   recordDailyCollectionPayment,
   reverseDailyCollectionPayment,
   getDailyCollectionDashboardSummary,

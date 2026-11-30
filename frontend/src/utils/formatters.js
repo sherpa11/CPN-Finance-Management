@@ -115,3 +115,109 @@ export function getMoiSeerBadge(type) {
     dot: 'bg-purple-500',
   };
 }
+
+/**
+ * Calculate completed, due, and unpaid renewal counts for Monthly and Daily Finance
+ */
+export function calculateRenewalPerformance(loan, asOf = new Date()) {
+  if (!loan) {
+    return {
+      completedRenewals: 0,
+      dueRenewalPeriods: 0,
+      unpaidRenewals: 0,
+      isReconciliationRequired: false,
+    };
+  }
+
+  // If backend already provided pre-calculated renewal metrics on loanObj
+  if (loan.renewalPerformance && typeof loan.renewalPerformance.unpaidRenewals === 'number') {
+    return loan.renewalPerformance;
+  }
+
+  const origRaw = loan.originalLoanDate || loan.startDate;
+  const completed = Math.max(
+    0,
+    Number(
+      loan.legacyRenewalCount !== undefined && loan.legacyRenewalCount !== null
+        ? loan.legacyRenewalCount
+        : (loan.renewalCount || 0)
+    )
+  );
+
+  if (!origRaw) {
+    return {
+      completedRenewals: completed,
+      dueRenewalPeriods: 0,
+      unpaidRenewals: 0,
+      isReconciliationRequired: true,
+    };
+  }
+
+  const orig = new Date(origRaw);
+  const today = new Date(asOf);
+  if (isNaN(orig.getTime()) || isNaN(today.getTime())) {
+    return {
+      completedRenewals: completed,
+      dueRenewalPeriods: 0,
+      unpaidRenewals: 0,
+      isReconciliationRequired: true,
+    };
+  }
+
+  // Settled, closed, or cancelled loans have no outstanding unpaid renewals
+  if (
+    loan.status === 'SETTLED' ||
+    loan.status === 'CLOSED' ||
+    loan.status === 'CANCELLED' ||
+    loan.status === 'REVERSED'
+  ) {
+    return {
+      completedRenewals: completed,
+      dueRenewalPeriods: completed,
+      unpaidRenewals: 0,
+      isReconciliationRequired: false,
+    };
+  }
+
+  const origDay = new Date(orig.getFullYear(), orig.getMonth(), orig.getDate());
+  const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+  if (todayDay < origDay) {
+    return {
+      completedRenewals: completed,
+      dueRenewalPeriods: 0,
+      unpaidRenewals: 0,
+      isReconciliationRequired: false,
+    };
+  }
+
+  let duePeriods = 0;
+  const isDaily = loan.vattiType === 'DAILY';
+
+  if (isDaily) {
+    // 10-calendar-day periods: count periods whose due dates have arrived (k * 10 days)
+    const diffMs = todayDay.getTime() - origDay.getTime();
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    duePeriods = Math.max(0, Math.floor(diffDays / 10));
+  } else {
+    // Calendar-month renewal periods: count months whose due dates have arrived
+    let months = (todayDay.getFullYear() - origDay.getFullYear()) * 12 + (todayDay.getMonth() - origDay.getMonth());
+    if (todayDay.getDate() < origDay.getDate()) {
+      const daysInOrigMonth = new Date(origDay.getFullYear(), origDay.getMonth() + 1, 0).getDate();
+      const daysInTodayMonth = new Date(todayDay.getFullYear(), todayDay.getMonth() + 1, 0).getDate();
+      if (!(origDay.getDate() === daysInOrigMonth && todayDay.getDate() === daysInTodayMonth)) {
+        months = Math.max(0, months - 1);
+      }
+    }
+    duePeriods = Math.max(0, months);
+  }
+
+  const unpaid = Math.max(0, duePeriods - completed);
+
+  return {
+    completedRenewals: completed,
+    dueRenewalPeriods: duePeriods,
+    unpaidRenewals: unpaid,
+    isReconciliationRequired: false,
+  };
+}

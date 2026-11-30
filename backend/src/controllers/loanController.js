@@ -15,6 +15,7 @@ const {
   getKolkataDate,
   calculateLegacyMonthlyDates,
   calculateLegacyDailyDates,
+  calculateRenewalPerformance,
 } = require('../services/calculationEngine');
 const { evaluateDueNotifications } = require('../services/notificationService');
 const {
@@ -568,6 +569,18 @@ const listLoans = async (req, res, next) => {
       }
 
       // For Monthly Finance and Daily Finance (Renewal Workflow): Strictly NO penalty under any circumstances
+      const renewalPerformance = (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY')
+        ? calculateRenewalPerformance({
+            vattiType: loan.vattiType,
+            originalLoanDate: loan.originalLoanDate,
+            startDate: loan.startDate,
+            renewalCount: loan.renewalCount,
+            legacyRenewalCount: loan.legacyRenewalCount,
+            status: loan.status,
+            asOfDate: new Date(),
+          })
+        : null;
+
       return {
         ...loan,
         renewalCount: loan.renewalCount || 0,
@@ -576,6 +589,10 @@ const listLoans = async (req, res, next) => {
         currentPeriodInterestRupees: toRupees(currentPeriodInterestPaise),
         currentPeriodInterestPaise,
         isDueForRenewal,
+        renewalPerformance,
+        unpaidRenewals: renewalPerformance ? renewalPerformance.unpaidRenewals : 0,
+        dueRenewalPeriods: renewalPerformance ? renewalPerformance.dueRenewalPeriods : 0,
+        completedRenewals: renewalPerformance ? renewalPerformance.completedRenewals : (loan.renewalCount || 0),
         penaltyBreakdown: {
           isPenaltyApplicable: false,
           penaltyRatePercent: 0,
@@ -698,6 +715,24 @@ const getLoanById = async (req, res, next) => {
     loanObj.currentPeriodInterestPaise = currentPeriodInterestPaise;
     loanObj.isDueForRenewal = isDueForRenewal;
     loanObj.renewalHistory = loan.renewalHistory || [];
+
+    const renewalPerformance = (loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY')
+      ? calculateRenewalPerformance({
+          vattiType: loan.vattiType,
+          originalLoanDate: loan.originalLoanDate,
+          startDate: loan.startDate,
+          renewalCount: loan.renewalCount,
+          legacyRenewalCount: loan.legacyRenewalCount,
+          status: loan.status,
+          asOfDate: new Date(),
+        })
+      : null;
+
+    loanObj.renewalPerformance = renewalPerformance;
+    loanObj.unpaidRenewals = renewalPerformance ? renewalPerformance.unpaidRenewals : 0;
+    loanObj.dueRenewalPeriods = renewalPerformance ? renewalPerformance.dueRenewalPeriods : 0;
+    loanObj.completedRenewals = renewalPerformance ? renewalPerformance.completedRenewals : (loan.renewalCount || 0);
+    loanObj.isReconciliationRequired = renewalPerformance ? renewalPerformance.isReconciliationRequired : false;
 
     res.json({
       success: true,
@@ -1057,6 +1092,46 @@ const reverseLoan = async (req, res, next) => {
           });
           await revColTxn.save(session ? { session } : undefined);
         }
+      }
+
+      // 1b. Reverse any subsequent active collections recorded for this loan
+      const subsequentCollections = await Collection.find({
+        loanId: loan._id,
+        _id: { $ne: loan.upfrontCollectionId },
+        status: { $ne: CONSTANTS.COLLECTION_STATUS.REVERSED },
+      });
+      for (const col of subsequentCollections) {
+        col.status = CONSTANTS.COLLECTION_STATUS.REVERSED;
+        const revTxnId = await generateTransactionId();
+        col.reversal = {
+          reversedAt: new Date(),
+          reversedBy: req.user?.username || 'admin',
+          reason: `Loan ${loan.loanId} reversed: ${reason}`,
+          reversalTransactionId: revTxnId,
+        };
+        await col.save(session ? { session } : undefined);
+
+        const revColTxn = new Transaction({
+          transactionId: revTxnId,
+          customerId: loan.customerId,
+          loanId: loan._id,
+          collectionId: col._id,
+          date: new Date(),
+          type: CONSTANTS.TRANSACTION_TYPES.REVERSAL,
+          principalDebitPaise: col.principalAllocationPaise || 0,
+          principalCreditPaise: 0,
+          interestDebitPaise: col.interestAllocationPaise || 0,
+          interestCreditPaise: 0,
+          penaltyDebitPaise: col.penaltyAllocationPaise || 0,
+          penaltyCreditPaise: 0,
+          balancePrincipalPaise: 0,
+          balanceInterestPaise: 0,
+          balanceTotalPaise: 0,
+          remarks: `REVERSAL of Collection [${col.receiptNumber}]: ${reason}`,
+          referenceId: col.receiptNumber,
+          performedBy: req.user?.username || 'admin',
+        });
+        await revColTxn.save(session ? { session } : undefined);
       }
 
       // 2. Create Reversal Transaction for the Loan Disbursement
@@ -1684,8 +1759,115 @@ const createLegacyLoan = async (req, res, next) => {
   }
 };
 
+/**
+ * Safe Delete Loan:
+ * - If 0 non-upfront collections & 0 renewals & 0 principal repaid:
+ *   Safe Clean Hard Delete: rolls back upfront collection, disbursement transaction, updates customer aggregates, removes duplicate loan document.
+ * - If dependent transactions exist:
+ *   Controlled Reversal & Archive: safely reverses all collections and disbursement, marks CANCELLED, preserves complete audit history.
+ */
 const deleteLoan = async (req, res, next) => {
-  return reverseLoan(req, res, next);
+  try {
+    const loan = await Loan.findById(req.params.id);
+    if (!loan) {
+      return res.status(404).json({ success: false, message: 'Loan account not found' });
+    }
+
+    if (loan.status === 'CANCELLED' || loan.status === 'REVERSED') {
+      return res.status(400).json({ success: false, message: 'This loan account is already cancelled or reversed.' });
+    }
+
+    const reason = (req.body && req.body.reason && req.body.reason.trim()) || 'Loan deleted by admin';
+
+    // Check for dependent collections / renewals
+    const nonUpfrontCollections = await Collection.find({
+      loanId: loan._id,
+      isUpfrontInterest: { $ne: true },
+      status: { $ne: CONSTANTS.COLLECTION_STATUS.REVERSED },
+    });
+
+    const isCleanDelete = nonUpfrontCollections.length === 0 && (loan.renewalCount || 0) === 0 && (loan.totalPrincipalPaidPaise || 0) === 0;
+
+    if (!isCleanDelete) {
+      // Record has dependent collections/renewals: use controlled reversal
+      req.body = req.body || {};
+      req.body.reason = reason;
+      return reverseLoan(req, res, next);
+    }
+
+    // CLEAN HARD DELETE
+    const result = await runInTransaction(async (session) => {
+      // 1. Remove upfront collection & transaction if any
+      if (loan.upfrontCollectionId) {
+        const upfrontCol = await Collection.findById(loan.upfrontCollectionId);
+        if (upfrontCol) {
+          await Transaction.deleteMany({ collectionId: upfrontCol._id }, session ? { session } : undefined);
+          await Collection.findByIdAndDelete(upfrontCol._id, session ? { session } : undefined);
+        }
+      }
+      await Collection.deleteMany(
+        {
+          $or: [
+            { loanId: loan._id, isUpfrontInterest: true },
+            { loanCode: loan.loanId, isUpfrontInterest: true },
+          ],
+        },
+        session ? { session } : undefined
+      );
+
+      // 2. Remove disbursement transaction or legacy loan opening transaction
+      await Transaction.deleteMany(
+        {
+          $or: [
+            { loanId: loan._id },
+            { referenceId: loan.loanId },
+          ],
+        },
+        session ? { session } : undefined
+      );
+
+      // 3. Update customer totals
+      const customer = await Customer.findById(loan.customerId);
+      if (customer) {
+        if (loan.isLegacyLoan) {
+          customer.totalLentPaise = Math.max(0, (customer.totalLentPaise || 0) - (loan.originalPrincipalPaise || loan.principalPaise));
+          customer.outstandingPrincipalPaise = Math.max(0, (customer.outstandingPrincipalPaise || 0) - loan.outstandingPrincipalPaise);
+          customer.totalPrincipalPaidPaise = Math.max(0, (customer.totalPrincipalPaidPaise || 0) - (loan.totalPrincipalPaidPaise || 0));
+          customer.totalInterestPaidPaise = Math.max(0, (customer.totalInterestPaidPaise || 0) - (loan.legacyHistoricalInterestPaise || 0));
+        } else {
+          customer.totalLentPaise = Math.max(0, (customer.totalLentPaise || 0) - (loan.grossPrincipalPaise || loan.principalPaise));
+          customer.outstandingPrincipalPaise = Math.max(0, (customer.outstandingPrincipalPaise || 0) - loan.outstandingPrincipalPaise);
+          customer.totalInterestPaidPaise = Math.max(0, (customer.totalInterestPaidPaise || 0) - (loan.upfrontInterestPaise || 0));
+        }
+        customer.activeLoanCount = Math.max(0, (customer.activeLoanCount || 1) - 1);
+        await customer.save(session ? { session } : undefined);
+      }
+
+      // 4. Delete the loan document
+      await Loan.findByIdAndDelete(loan._id, session ? { session } : undefined);
+
+      return { actionType: 'HARD_DELETE', loanId: loan.loanId };
+    });
+
+    invalidateDashboardCache();
+
+    await logAuditEvent({
+      action: 'DELETE_LOAN',
+      entityType: 'LOAN',
+      entityId: loan._id,
+      performedBy: req.user?.username || 'admin',
+      ipAddress: req.ip,
+      details: `Clean safe deletion of ${loan.vattiType} loan ${loan.loanId} for ${loan.customerName}. Reason: ${reason}`,
+    });
+
+    res.status(200).json({
+      success: true,
+      actionType: 'HARD_DELETE',
+      message: `Loan ${loan.loanId} deleted successfully.`,
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
 module.exports = {

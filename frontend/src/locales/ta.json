@@ -208,7 +208,8 @@
     "noLoansFound": "மாத வட்டி கடன்கள் எதுவும் காணப்படவில்லை.",
     "disburseModalTitle": "மாத வட்டி கடன் வழங்கல்",
     "disburseModalSubtitle": "முன் வட்டி பிடித்தம்: வாடிக்கையாளர் ஆரம்ப வட்டியை முன்பே செலுத்துவார், பின்னர் முழு அசலை திருப்பிச் செலுத்துவார்.",
-    "editBtn": "திருத்து"
+    "editBtn": "திருத்து",
+    "deleteBtn": "நீக்கு"
   },
   "dailyFinance": {
     "title": "தினசரி வட்டி (10-நாள் புதுப்பிப்பு கடன்)",
@@ -237,7 +238,8 @@
     "renewBtn": "புதுப்பி (வட்டி வசூல்)",
     "disburseModalTitle": "தினசரி வட்டி கடன் வழங்கல்",
     "disburseModalSubtitle": "10-நாள் சுழற்சி வட்டி பிடித்தம். கடன் கணக்கை முடிக்கும் போது அசல் திருப்பிச் செலுத்தப்படும்.",
-    "editBtn": "திருத்து"
+    "editBtn": "திருத்து",
+    "deleteBtn": "நீக்கு"
   },
   "dailyCollection": {
     "title": "தினசரி வசூல் மேலாண்மை (Daily Collection)",
@@ -276,7 +278,8 @@
     "markPaidBtn": "செலுத்தியதாகப் பதிவு செய்",
     "markPartialBtn": "பகுதித் தொகை பதிவு செய்",
     "markMissedBtn": "தவறியதாகக் குறி",
-    "editAccountBtn": "கணக்கை திருத்து"
+    "editAccountBtn": "கணக்கை திருத்து",
+    "deleteAccountBtn": "நீக்கு"
   },
   "collections": {
     "title": "வசூல் & ரசீது மேலாண்மை",
@@ -537,7 +540,12 @@
     "outstandingPrincipal": "தற்போதைய அசல் நிலுவை:",
     "activeAccountsCount": "செயலில் உள்ள கடன் கணக்குகள்:",
     "transactionsTitle": "கணக்கு ஏடு பரிவர்த்தனை வரலாறு",
-    "closingNotice": "அனைத்து நிலுவைத் தொகைகளும் நேரடி இரட்டைப் பதிவு கணக்கு ஏட்டின்படி சரிபார்க்கப்பட்டது."
+    "closingNotice": "அனைத்து நிலுவைத் தொகைகளும் நேரடி இரட்டைப் பதிவு கணக்கு ஏட்டின்படி சரிபார்க்கப்பட்டது.",
+    "completedRenewals": "முடிந்த புதுப்பித்தல்கள்",
+    "unpaidRenewals": "செலுத்தப்படாத புதுப்பித்தல்கள்",
+    "renewals": "புதுப்பித்தல்கள்",
+    "periods": "தவணைகள்",
+    "reconciliationRequired": "சரிபார்ப்பு தேவை"
   },
   "login": {
     "brand": "CPN ராஜா",
@@ -606,5 +614,40 @@
     "updateSuccess": "தினசரி வசூல் கணக்கு வெற்றிகரமாக திருத்தப்பட்டது!",
     "editAction": "கணக்கை திருத்து (Edit)",
     "netCashGiven": "வாடிக்கையாளருக்கு வழங்கப்பட்ட நிகர பணம்"
+  },
+  "deleteFinanceModal": {
+    "titleMonthly": "மாத வட்டி கடனை நீக்கு",
+    "titleDaily": "தினசரி வட்டி கடனை நீக்கு",
+    "titleDC": "தினசரி வசூல் கணக்கை நீக்கு",
+    "subtitle": "பதிவை நீக்குவதற்கு முன் விவரங்கள், தொடர்புடைய பரிவர்த்தனைகள் மற்றும் காரணத்தை சரிபார்க்கவும்.",
+    "cleanDeleteTitle": "பாதுகாப்பான நேரடி நீக்கம்",
+    "cleanDeleteDesc": "இதற்குப் பிறகு வசூல் அல்லது புதுப்பித்தல் பதிவுகள் ஏதுமில்லை. அசல் வழங்கல் மற்றும் முன் வட்டி முழுமையாக மீட்டமைக்கப்பட்டு, இந்த நகல் பதிவு நிரந்தரமாக நீக்கப்படும்.",
+    "reversalTitle": "பாதுகாப்பான கணக்கு ரத்து & காப்பகம்",
+    "reversalDesc": "இந்த கணக்கில் {count} தொடர்புடைய நிதி பரிவர்த்தனைகள் உள்ளன. கணக்கு தணிக்கை பாதுகாப்பிற்காக இது பாதுகாப்பாக ரத்து செய்யப்பட்டு காப்பகப்படுத்தப்படும்.",
+    "loanId": "கடன் எண் (Loan ID)",
+    "accountId": "கணக்கு எண் (Account ID)",
+    "borrower": "வாடிக்கையாளர் பெயர்",
+    "principalAmount": "அசல் தொகை",
+    "disbursementDate": "வழங்கிய தேதி",
+    "startDate": "தொடக்க தேதி",
+    "upfrontInterest": "முன் கழிவு வட்டி",
+    "netCashDisbursed": "வழங்கப்பட்ட நிகர பணம்",
+    "outstandingBalance": "தற்போதைய நிலுவைத் தொகை",
+    "collectionsCount": "வசூல் செய்யப்பட்ட பதிவுகள்",
+    "renewalsCount": "புதுப்பித்தல் பதிவுகள்",
+    "dailyPaymentsCount": "தினசரி தவணை பதிவுகள்",
+    "penaltyTransactionsCount": "அபராத பரிவர்த்தனைகள்",
+    "status": "தற்போதைய நிலை",
+    "reasonLabel": "நீக்குவதற்கான காரணம் *",
+    "reasonDuplicate": "தவறுதலாக இருமுறை பதிவு (Duplicate Entry)",
+    "reasonError": "தவறான கடன் பதிவு (Incorrect Data Entry)",
+    "reasonCancelled": "வாடிக்கையாளர் ரத்து செய்தார் (Customer Cancelled)",
+    "reasonOther": "பிற காரணம் (Other Reason)",
+    "additionalRemarks": "கூடுதல் குறிப்புகள் (விருப்பத்தேர்வு)",
+    "confirmHardDelete": "உறுதிசெய்து நீக்கு (Delete Record)",
+    "confirmReversal": "உறுதிசெய்து ரத்து செய் (Reverse & Archive)",
+    "cancel": "ரத்து செய்",
+    "processing": "நீக்கப்படுகிறது...",
+    "deleteBtn": "நீக்கு"
   }
 }

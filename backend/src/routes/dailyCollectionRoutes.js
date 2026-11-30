@@ -7,6 +7,7 @@ const {
   getDailyCollectionAccounts,
   getDailyCollectionAccountById,
   updateDailyCollectionAccount,
+  deleteDailyCollectionAccount,
   recordDailyCollectionPayment,
   reverseDailyCollectionPayment,
   getDailyCollectionDashboardSummary,
@@ -23,6 +24,7 @@ router.get('/summary', getDailyCollectionDashboardSummary);
 router.get('/reports', getDailyCollectionReports);
 router.get('/:id', getDailyCollectionAccountById);
 router.put('/:id', updateDailyCollectionAccount);
+router.delete('/:id', deleteDailyCollectionAccount);
 router.post('/:id/payments', recordDailyCollectionPayment);
 router.post('/:id/payments/:paymentId/reverse', reverseDailyCollectionPayment);
 

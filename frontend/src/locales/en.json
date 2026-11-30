@@ -208,7 +208,8 @@
     "noLoansFound": "No monthly finance loans found.",
     "disburseModalTitle": "Disburse Monthly Finance Loan",
     "disburseModalSubtitle": "Upfront interest deduction: customer pays initial interest upfront and repays original gross principal.",
-    "editBtn": "Edit"
+    "editBtn": "Edit",
+    "deleteBtn": "Delete"
   },
   "dailyFinance": {
     "title": "Daily Finance (10-Day Renewal Finance)",
@@ -237,7 +238,8 @@
     "renewBtn": "Renew",
     "disburseModalTitle": "Disburse Daily Finance Loan",
     "disburseModalSubtitle": "10-day renewal cycle with upfront interest deduction. Customer repays gross principal upon settlement.",
-    "editBtn": "Edit"
+    "editBtn": "Edit",
+    "deleteBtn": "Delete"
   },
   "dailyCollection": {
     "title": "Daily Collection Management (தினசரி வசூல்)",
@@ -276,7 +278,8 @@
     "markPaidBtn": "Mark as Paid",
     "markPartialBtn": "Record Partial",
     "markMissedBtn": "Mark Missed",
-    "editAccountBtn": "Edit Account"
+    "editAccountBtn": "Edit Account",
+    "deleteAccountBtn": "Delete"
   },
   "collections": {
     "title": "Collections & Receipt Management",
@@ -537,7 +540,12 @@
     "outstandingPrincipal": "Current Outstanding Principal:",
     "activeAccountsCount": "Active Finance Accounts:",
     "transactionsTitle": "Transaction Ledger History",
-    "closingNotice": "All balances verified against live double-entry system ledger."
+    "closingNotice": "All balances verified against live double-entry system ledger.",
+    "completedRenewals": "Completed Renewals",
+    "unpaidRenewals": "Unpaid Renewals",
+    "renewals": "renewals",
+    "periods": "periods",
+    "reconciliationRequired": "Reconciliation Required"
   },
   "login": {
     "brand": "CPN RAJA",
@@ -606,5 +614,40 @@
     "updateSuccess": "Daily collection account updated successfully!",
     "editAction": "Edit Account",
     "netCashGiven": "Net Cash Given to Customer"
+  },
+  "deleteFinanceModal": {
+    "titleMonthly": "Delete Monthly Finance Loan",
+    "titleDaily": "Delete Daily Finance Loan",
+    "titleDC": "Delete Daily Collection Account",
+    "subtitle": "Review account details, dependent transactions, and specify a reason before deletion.",
+    "cleanDeleteTitle": "Clean Safe Deletion",
+    "cleanDeleteDesc": "No subsequent collections or payments exist. The initial disbursement and upfront interest will be cleanly rolled back, customer balances restored, and this duplicate entry permanently deleted.",
+    "reversalTitle": "Controlled Reversal & Archive",
+    "reversalDesc": "This record has {count} dependent financial transactions. To preserve audit and double-entry accounting integrity, it will be safely reversed and archived without corrupting ledger history.",
+    "loanId": "Loan ID",
+    "accountId": "Account ID",
+    "borrower": "Borrower Name",
+    "principalAmount": "Principal Amount",
+    "disbursementDate": "Disbursement Date",
+    "startDate": "Start Date",
+    "upfrontInterest": "Upfront Interest",
+    "netCashDisbursed": "Net Cash Disbursed",
+    "outstandingBalance": "Current Outstanding Balance",
+    "collectionsCount": "Collections Recorded",
+    "renewalsCount": "Renewals Recorded",
+    "dailyPaymentsCount": "Daily Payments Recorded",
+    "penaltyTransactionsCount": "Penalty Transactions",
+    "status": "Current Status",
+    "reasonLabel": "Reason for Deletion *",
+    "reasonDuplicate": "Duplicate Entry (நகல் பதிவு)",
+    "reasonError": "Incorrect Data Entry (தவறான பதிவு)",
+    "reasonCancelled": "Customer Cancelled (வாடிக்கையாளர் ரத்து)",
+    "reasonOther": "Other / Custom Reason (பிற காரணம்)",
+    "additionalRemarks": "Additional Notes / Remarks (Optional)",
+    "confirmHardDelete": "Confirm & Delete Record",
+    "confirmReversal": "Confirm & Reverse Record",
+    "cancel": "Cancel",
+    "processing": "Processing Deletion...",
+    "deleteBtn": "Delete"
   }
 }

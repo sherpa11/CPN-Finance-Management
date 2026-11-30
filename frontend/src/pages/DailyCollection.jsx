@@ -23,9 +23,11 @@ import {
   AlertTriangle,
   Coins,
   Edit2,
+  Trash2,
 } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
 import EditDailyCollectionModal from '../components/EditDailyCollectionModal';
+import DeleteFinanceModal from '../components/DeleteFinanceModal';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -45,6 +47,9 @@ export default function DailyCollection({ onNavigate }) {
 
   // Edit Daily Collection Modal State
   const [editModalAccount, setEditModalAccount] = useState(null);
+
+  // Delete Daily Collection Modal State
+  const [deleteTargetAccount, setDeleteTargetAccount] = useState(null);
 
   // Load Customers for Dropdown
   useEffect(() => {
@@ -572,6 +577,13 @@ export default function DailyCollection({ onNavigate }) {
                             >
                               <Edit2 className="w-4 h-4 text-emerald-600" />
                             </button>
+                            <button
+                              onClick={() => setDeleteTargetAccount(acc)}
+                              className="p-1.5 text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                              title={t('dailyCollection.deleteAccountBtn', 'Delete Account')}
+                            >
+                              <Trash2 className="w-4 h-4 text-rose-600" />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -622,6 +634,14 @@ export default function DailyCollection({ onNavigate }) {
                 >
                   <Edit2 className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{t('dailyCollection.editAccountBtn', 'Edit Account')}</span>
+                </button>
+                <button
+                  onClick={() => setDeleteTargetAccount(selectedAccountData)}
+                  className="flex items-center space-x-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  title="Delete Daily Collection Account"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                  <span>{t('dailyCollection.deleteAccountBtn', 'Delete')}</span>
                 </button>
               </div>
             )}
@@ -1210,6 +1230,23 @@ export default function DailyCollection({ onNavigate }) {
           loadSummary();
           if (selectedAccountId && updatedAcc && String(updatedAcc._id) === String(selectedAccountId)) {
             loadAccountTracker(selectedAccountId);
+          }
+        }}
+      />
+
+      {/* Delete Daily Collection Modal */}
+      <DeleteFinanceModal
+        isOpen={!!deleteTargetAccount}
+        onClose={() => setDeleteTargetAccount(null)}
+        target={deleteTargetAccount}
+        type="DAILY_COLLECTION"
+        onSuccess={() => {
+          loadAccounts(debouncedSearch, statusFilter);
+          loadSummary();
+          if (selectedAccountId && deleteTargetAccount && String(deleteTargetAccount._id) === String(selectedAccountId)) {
+            setSelectedAccountId(null);
+            setSelectedAccountData(null);
+            setActiveView('accounts');
           }
         }}
       />
