@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Printer, FileText } from 'lucide-react';
+import { X, FileText } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime } from '../utils/formatters';
 import { useLanguage } from '../context/LanguageContext';
+import PrintWhatsAppActions from './PrintWhatsAppActions';
+import StandardizedStatementCard from './StandardizedStatementCard';
+import { buildCustomerFinancialStatementWhatsAppText } from '../utils/whatsappShare';
 import api from '../api';
 
 export default function CustomerStatementModal({ customerId, onClose }) {
@@ -31,9 +34,36 @@ export default function CustomerStatementModal({ customerId, onClose }) {
 
   if (!customerId) return null;
 
+  const buildPayload = () => {
+    if (!statement) return null;
+    const hasDC = (statement.loans || []).some(
+      (l) => l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER'
+    );
+    const balanceDueInterest =
+      statement.summary.interestToBePaidRupees ??
+      statement.summary.totalOutstandingInterestRupees ??
+      0;
+
+    return {
+      customerName: statement.customer?.name,
+      customerMobile: statement.customer?.mobileNumber,
+      customerCode: statement.customer?.customerId,
+      financeTypeLabel: 'Customer Account Statement',
+      statementDate: statement.generatedAt || new Date(),
+      grossPrincipal: statement.summary.grossPrincipalRupees ?? statement.summary.totalLentRupees ?? 0,
+      lastDuePaidDate: statement.summary.lastDuePaidDate || null,
+      balanceDueInterest,
+      outstandingPrincipal: statement.summary.outstandingPrincipalRupees ?? 0,
+      outstandingInterest: balanceDueInterest,
+      penaltyOutstanding: statement.summary.totalPenaltyOutstandingRupees ?? 0,
+      isDailyCollection: hasDC || (statement.summary.totalPenaltyOutstandingRupees || 0) > 0,
+      totalOutstanding: statement.summary.totalOutstandingRupees ?? 0,
+    };
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden my-4 sm:my-6 max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 overflow-y-auto printable-modal-backdrop">
+      <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden my-4 sm:my-6 max-h-[92vh] flex flex-col printable-modal-card">
         {/* Modal Header */}
         <div className="bg-slate-900 text-white px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between gap-2 no-print shrink-0">
           <div className="flex items-center space-x-2 min-w-0">
@@ -41,13 +71,15 @@ export default function CustomerStatementModal({ customerId, onClose }) {
             <h2 className="font-bold text-sm sm:text-base truncate">{t('statement.title', 'Customer Account Statement')}</h2>
           </div>
           <div className="flex items-center space-x-2 shrink-0">
-            <button
-              onClick={handlePrint}
-              className="flex items-center space-x-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors shadow-sm cursor-pointer min-h-[36px]"
-            >
-              <Printer className="w-4 h-4" />
-              <span className="hidden xs:inline">{t('statement.printStatementBtn', 'Print Statement')}</span>
-            </button>
+            <PrintWhatsAppActions
+              onPrint={handlePrint}
+              whatsAppText={() => {
+                const payload = buildPayload();
+                return payload ? buildCustomerFinancialStatementWhatsAppText(payload, isTamil) : '';
+              }}
+              disabled={!statement}
+              printLabel={t('statement.printStatementBtn', 'Print Statement')}
+            />
             <button
               onClick={onClose}
               className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -62,47 +94,21 @@ export default function CustomerStatementModal({ customerId, onClose }) {
         ) : !statement ? (
           <div className="p-12 text-center text-slate-500 text-sm">Statement not available.</div>
         ) : (
-          <div className="p-4 sm:p-8 print:p-0 text-slate-800 text-xs overflow-y-auto">
-            {/* Header */}
-            <div className="text-center border-b border-slate-300 pb-4 mb-5">
-              <h1 className="text-xl sm:text-2xl font-black text-slate-950 tracking-wider">CPN RAJA</h1>
-              <p className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest">
-                FINANCE MANAGEMENT SYSTEM
-              </p>
-              <p className="text-xs text-slate-500 mt-1">Official Statement of Customer Account</p>
-            </div>
-
-            {/* Customer Details & Summary Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 sm:p-4 space-y-1.5">
-                <p className="text-slate-500">Customer Details:</p>
-                <p className="text-base font-bold text-slate-950">{statement.customer.name}</p>
-                <p className="font-mono text-slate-600">ID: {statement.customer.customerId}</p>
-                <p className="text-slate-700">Mobile: {statement.customer.mobileNumber}</p>
-                {statement.customer.address && <p className="text-slate-600">Address: {statement.customer.address}</p>}
-                <p className="text-[11px] text-slate-400">Registered: {formatDate(statement.customer.registrationDate)}</p>
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 sm:p-4 space-y-1.5 font-mono">
-                <p className="text-slate-500 font-sans">Financial Position:</p>
-                <div className="flex justify-between font-sans">
-                  <span>Total Borrowed:</span>
-                  <span className="font-bold">{formatINR(statement.summary.totalLentRupees)}</span>
-                </div>
-                <div className="flex justify-between font-sans text-emerald-700">
-                  <span>Principal Repaid:</span>
-                  <span className="font-bold">{formatINR(statement.summary.totalPrincipalPaidRupees)}</span>
-                </div>
-                <div className="flex justify-between font-sans text-emerald-700">
-                  <span>Interest Repaid:</span>
-                  <span className="font-bold">{formatINR(statement.summary.totalInterestPaidRupees)}</span>
-                </div>
-                <div className="flex justify-between font-sans text-rose-700 border-t border-slate-200 pt-1 font-bold text-sm">
-                  <span>Total Outstanding:</span>
-                  <span>{formatINR(statement.summary.totalOutstandingRupees)}</span>
-                </div>
-              </div>
-            </div>
+          <div className="p-4 sm:p-8 print:p-0 text-slate-800 text-xs overflow-y-auto space-y-6 printable-modal-body">
+            {/* Standardized Customer Financial Statement Summary */}
+            {(() => {
+              const payload = buildPayload();
+              return payload ? (
+                <StandardizedStatementCard
+                  {...payload}
+                  extraMeta={
+                    <span>
+                      Principal Repaid: <strong>{formatINR(statement.summary.totalPrincipalPaidRupees)}</strong> · Interest Repaid: <strong>{formatINR(statement.summary.totalInterestPaidRupees)}</strong>
+                    </span>
+                  }
+                />
+              ) : null;
+            })()}
 
             {/* Loans Taken */}
             <div className="mb-6">
@@ -117,7 +123,8 @@ export default function CustomerStatementModal({ customerId, onClose }) {
                       <th className="py-2 px-3">Due Date</th>
                       <th className="py-2 px-3">Rate</th>
                       <th className="py-2 px-3 text-right">Principal</th>
-                      <th className="py-2 px-3 text-right">Outstanding</th>
+                      <th className="py-2 px-3 text-right">Interest to be Paid</th>
+                      <th className="py-2 px-3 text-right">Total Outstanding</th>
                       <th className="py-2 px-3">Status</th>
                     </tr>
                   </thead>
@@ -130,8 +137,11 @@ export default function CustomerStatementModal({ customerId, onClose }) {
                         <td className="py-2 px-3">{formatDate(loan.dueDate)}</td>
                         <td className="py-2 px-3 font-mono">{loan.interestRatePercent}%</td>
                         <td className="py-2 px-3 text-right font-mono font-medium">{formatINR(loan.principalPaise / 100)}</td>
+                        <td className="py-2 px-3 text-right font-mono font-medium text-rose-600">
+                          {formatINR(loan.interestToBePaidRupees !== undefined ? loan.interestToBePaidRupees : ((loan.interestToBePaidPaise || 0) / 100))}
+                        </td>
                         <td className="py-2 px-3 text-right font-mono font-bold text-rose-700">
-                          {formatINR((loan.outstandingPrincipalPaise + loan.outstandingInterestPaise) / 100)}
+                          {formatINR(loan.totalOutstandingRupees !== undefined ? loan.totalOutstandingRupees : ((loan.totalOutstandingPaise || loan.outstandingPrincipalPaise || 0) / 100))}
                         </td>
                         <td className="py-2 px-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${

@@ -75,6 +75,7 @@ api.interceptors.response.use(
 const originalGet = api.get.bind(api);
 api.get = function (url, config = {}) {
   const isSkipCache = config.skipCache === true || config.headers?.['cache-control'] === 'no-cache';
+  const hasSignal = Boolean(config.signal);
   const ttl = config.cacheTTL || DEFAULT_TTL_MS;
   const key = getCacheKey(url, config.params);
 
@@ -87,8 +88,8 @@ api.get = function (url, config = {}) {
     cache.delete(key);
   }
 
-  // 2. Check in-flight request deduplication
-  if (!isSkipCache && inFlightRequests.has(key)) {
+  // 2. Check in-flight request deduplication (only for non-abortable requests)
+  if (!isSkipCache && !hasSignal && inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }
 
@@ -104,10 +105,12 @@ api.get = function (url, config = {}) {
       return response;
     })
     .finally(() => {
-      inFlightRequests.delete(key);
+      if (!hasSignal) {
+        inFlightRequests.delete(key);
+      }
     });
 
-  if (!isSkipCache) {
+  if (!isSkipCache && !hasSignal) {
     inFlightRequests.set(key, requestPromise);
   }
 

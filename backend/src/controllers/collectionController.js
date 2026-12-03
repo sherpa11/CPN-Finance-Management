@@ -10,6 +10,7 @@ const {
   formatINR,
   validateAndAllocatePayment,
   calculateDailyPenalty,
+  getAuthoritativeLoanFinancials,
 } = require('../services/calculationEngine');
 const { evaluateDueNotifications } = require('../services/notificationService');
 const { invalidateDashboardCache } = require('./dashboardController');
@@ -541,14 +542,16 @@ const listCollections = async (req, res, next) => {
       }
     }
 
-    const total = await Collection.countDocuments(query);
-    const collections = await Collection.find(query)
-      .populate('customerId', 'name customerId mobileNumber')
-      .populate('loanId', 'loanId vattiType grossPrincipalPaise principalPaise upfrontInterestPaise netDisbursementPaise upfrontReceiptNumber')
-      .sort({ paymentDate: -1, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit))
-      .lean();
+    const [total, collections] = await Promise.all([
+      Collection.countDocuments(query),
+      Collection.find(query)
+        .populate('customerId', 'name customerId mobileNumber')
+        .populate('loanId', 'loanId vattiType grossPrincipalPaise principalPaise upfrontInterestPaise netDisbursementPaise upfrontReceiptNumber')
+        .sort({ paymentDate: -1, createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(Number(limit))
+        .lean(),
+    ]);
 
     res.json({
       success: true,
@@ -612,6 +615,8 @@ const getReceipt = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Collection receipt not found' });
     }
 
+    const fin = collection.loanId ? getAuthoritativeLoanFinancials(collection.loanId) : null;
+
     res.json({
       success: true,
       receipt: {
@@ -630,13 +635,17 @@ const getReceipt = async (req, res, next) => {
         totalAmountRupees: toRupees(collection.totalAmountPaise),
         principalAllocationRupees: toRupees(collection.principalAllocationPaise),
         interestAllocationRupees: toRupees(collection.interestAllocationPaise),
+        penaltyAllocationRupees: toRupees(collection.penaltyAllocationPaise || 0),
         paymentMethod: collection.paymentMethod,
         status: collection.status,
         previousOutstandingPrincipalRupees: toRupees(collection.previousOutstandingPrincipalPaise),
         previousOutstandingInterestRupees: toRupees(collection.previousOutstandingInterestPaise),
-        remainingPrincipalRupees: toRupees(collection.remainingPrincipalPaise),
-        remainingInterestRupees: toRupees(collection.remainingInterestPaise),
-        totalRemainingRupees: toRupees(collection.remainingPrincipalPaise + collection.remainingInterestPaise),
+        remainingPrincipalRupees: fin ? fin.outstandingPrincipalRupees : toRupees(collection.remainingPrincipalPaise),
+        remainingInterestRupees: fin ? fin.interestToBePaidRupees : toRupees(collection.remainingInterestPaise),
+        penaltyOutstandingRupees: fin ? fin.penaltyOutstandingRupees : 0,
+        totalRemainingRupees: fin ? fin.totalOutstandingRupees : toRupees(collection.remainingPrincipalPaise + collection.remainingInterestPaise),
+        grossPrincipalRupees: fin ? fin.grossPrincipalRupees : undefined,
+        lastDuePaidDate: fin ? fin.lastDuePaidDate : undefined,
         remarks: collection.remarks,
         collectedBy: collection.collectedBy,
         businessName: CONSTANTS.APP_NAME,

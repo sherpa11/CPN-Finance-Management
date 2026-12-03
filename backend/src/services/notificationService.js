@@ -45,10 +45,12 @@ async function evaluateDueNotifications() {
     reminderDays = Number(businessConfig.settings.reminderDays);
   }
 
-  // Fetch all loans that are not CLOSED
+  // Fetch all loans that are not CLOSED (optimized with lean and customer projection)
   const loans = await Loan.find({
     status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE, CONSTANTS.LOAN_STATUS.SETTLED] }
-  }).populate('customerId');
+  })
+    .populate('customerId', 'name mobileNumber customerId address')
+    .lean();
 
   const generatedOrUpdated = [];
 
@@ -190,7 +192,7 @@ async function evaluateDueNotifications() {
       // Mark loan status as OVERDUE in database if currently ACTIVE
       if (loan.status === CONSTANTS.LOAN_STATUS.ACTIVE) {
         loan.status = CONSTANTS.LOAN_STATUS.OVERDUE;
-        await loan.save();
+        await Loan.findByIdAndUpdate(loan._id, { status: CONSTANTS.LOAN_STATUS.OVERDUE });
       }
     } else if (diffDays === 0) {
       category = CONSTANTS.NOTIFICATION_CATEGORIES.DUE_TODAY;

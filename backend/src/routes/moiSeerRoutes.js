@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const moiSeerController = require('../controllers/moiSeerController');
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireRole } = require('../middleware/auth');
 
 router.use(authMiddleware);
 
@@ -25,6 +25,6 @@ router.put('/persons/:id', moiSeerController.updatePerson);
 router.get('/contributions', moiSeerController.getContributions);
 router.post('/contributions', moiSeerController.createContribution);
 router.put('/contributions/:id', moiSeerController.updateContribution);
-router.delete('/contributions/:id', moiSeerController.deleteContribution);
+router.delete('/contributions/:id', requireRole('admin'), moiSeerController.deleteContribution);
 
 module.exports = router;

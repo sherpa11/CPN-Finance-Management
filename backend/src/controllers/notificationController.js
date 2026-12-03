@@ -25,12 +25,14 @@ const listNotifications = async (req, res, next) => {
       ];
     }
 
-    const total = await Notification.countDocuments(query);
-    const notifications = await Notification.find(query)
-      .sort({ dueDate: 1, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit))
-      .lean();
+    const [total, notifications] = await Promise.all([
+      Notification.countDocuments(query),
+      Notification.find(query)
+        .sort({ dueDate: 1, createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(Number(limit))
+        .lean(),
+    ]);
 
     const formatted = notifications.map((n) => {
       const isDailyCollection = n.vattiType === 'DAILY_COLLECTION' || n.vattiType === 'MEATER';

@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireRole } = require('../middleware/auth');
 const {
   previewDailyCollection,
   createDailyCollectionAccount,
@@ -26,8 +26,8 @@ router.get('/summary', getDailyCollectionDashboardSummary);
 router.get('/reports', getDailyCollectionReports);
 router.get('/:id', getDailyCollectionAccountById);
 router.put('/:id', updateDailyCollectionAccount);
-router.delete('/:id', deleteDailyCollectionAccount);
+router.delete('/:id', requireRole('admin'), deleteDailyCollectionAccount);
 router.post('/:id/payments', recordDailyCollectionPayment);
-router.post('/:id/payments/:paymentId/reverse', reverseDailyCollectionPayment);
+router.post('/:id/payments/:paymentId/reverse', requireRole('admin'), reverseDailyCollectionPayment);
 
 module.exports = router;

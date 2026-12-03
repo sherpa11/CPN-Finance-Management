@@ -16,6 +16,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { formatDateTime } from '../utils/formatters';
+import PageSkeleton from '../components/PageSkeleton';
 import api from '../api';
 
 export default function Settings() {
@@ -211,7 +212,7 @@ export default function Settings() {
   };
 
   if (loading) {
-    return <div className="p-12 text-center text-xs text-slate-500">Loading settings...</div>;
+    return <PageSkeleton />;
   }
 
   return (

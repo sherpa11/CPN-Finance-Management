@@ -936,6 +936,304 @@ function getLoanDailyPenaltyRate(loan) {
   return 10.0;
 }
 
+/**
+ * Authoritative Unified Financial Calculation Engine
+ * 
+ * Follows the exact mathematical and business rules verified and approved
+ * by the client in the Notifications module.
+ * 
+ * - Monthly Finance:
+ *   - Upfront interest was retained at disbursement; never unpaid interest.
+ *   - Unpaid Renewal Periods = duePeriods - completedRenewals.
+ *   - Fixed Monthly Renewal Interest = Math.round(grossPrincipal * interestRatePercent / 100).
+ *   - Interest to be Paid = unpaidRenewalPeriods * fixedRenewalInterest.
+ *   - Penalty is strictly 0.
+ *   - Total Outstanding = Outstanding Principal + Interest to be Paid.
+ * 
+ * - Daily Finance:
+ *   - Upfront 10-day interest was retained at disbursement; never unpaid interest.
+ *   - Unpaid Renewal Periods = duePeriods - completedRenewals (10-calendar-day periods).
+ *   - Fixed 10-Day Renewal Interest = Math.round(grossPrincipal * interestRatePercent / 100).
+ *   - Interest to be Paid = unpaidRenewalPeriods * fixedRenewalInterest.
+ *   - Penalty is strictly 0.
+ *   - Total Outstanding = Outstanding Principal + Interest to be Paid.
+ * 
+ * - Daily Collection (Scheme A - Upfront Deduction):
+ *   - Upfront interest deducted at disbursement; elapsed accrued interest is strictly ₹0.00.
+ *   - Interest to be Paid = 0, Outstanding Interest = 0.
+ *   - Account-specific overdue penalty calculated daily from Day D+1 on gross principal using getLoanDailyPenaltyRate(loan).
+ *   - Total Outstanding = Outstanding Principal + Penalty Outstanding.
+ * 
+ * - Daily Collection (Scheme B - Extended Days):
+ *   - Extended-day interest = additionalInterestDays * dailyInstalment.
+ *   - Outstanding Interest / Interest to be Paid = Math.max(0, extendedDayInterest - totalInterestPaid).
+ *   - Account-specific overdue penalty from Day D+1.
+ *   - Total Outstanding = Outstanding Principal + Outstanding Extended Interest + Penalty Outstanding.
+ */
+function resolveDailyCollectionLastDuePaidDate(account, payments = []) {
+  if (!account) return null;
+
+  // 1. Check schedule items for the highest PAID day
+  if (Array.isArray(account.schedule) && account.schedule.length > 0) {
+    let latestPaidItem = null;
+    for (const item of account.schedule) {
+      if (item.status === 'PAID' || item.status === 'PARTIAL') {
+        if (!latestPaidItem || (item.dayNumber || 0) > (latestPaidItem.dayNumber || 0)) {
+          latestPaidItem = item;
+        }
+      }
+    }
+    if (latestPaidItem) {
+      return latestPaidItem.scheduledDate || latestPaidItem.paymentDate || null;
+    }
+  }
+
+  // 2. Fallback to confirmed payments
+  if (Array.isArray(payments) && payments.length > 0) {
+    const confirmed = payments
+      .filter((p) => p.status === 'CONFIRMED' && p.paymentDate)
+      .sort((a, b) => new Date(b.paymentDate) - new Date(a.paymentDate));
+    if (confirmed.length > 0) {
+      return confirmed[0].paymentDate;
+    }
+  }
+
+  // 3. Fallback to legacy last paid date if explicitly recorded and daysCompleted > 0
+  if (account.legacyLastPaidThroughDate && (account.daysCompleted || 0) > 0) {
+    return account.legacyLastPaidThroughDate;
+  }
+
+  return null;
+}
+
+function resolveLastDuePaidDate(loan, dcAccount = null) {
+  if (!loan) return null;
+  const isDailyCollection = loan.vattiType === 'DAILY_COLLECTION' || loan.vattiType === 'MEATER';
+
+  if (isDailyCollection) {
+    if (dcAccount) {
+      const resolved = resolveDailyCollectionLastDuePaidDate(dcAccount);
+      if (resolved) return resolved;
+    }
+    if (loan.legacyLastPaidThroughDate) {
+      return loan.legacyLastPaidThroughDate;
+    }
+    if ((loan.totalPrincipalPaidPaise || 0) > 0 || (loan.totalInterestPaidPaise || 0) > 0) {
+      return loan.currentPeriodStartDate || null;
+    }
+    return null;
+  }
+
+  // Monthly Finance & Daily Finance:
+  // Paid-through date is the start of the current unpaid/active period (after last completed renewal or initial disbursement)
+  if (loan.legacyLastPaidThroughDate) {
+    return loan.legacyLastPaidThroughDate;
+  }
+  if (loan.currentPeriodStartDate) {
+    return loan.currentPeriodStartDate;
+  }
+  if (Array.isArray(loan.renewalHistory) && loan.renewalHistory.length > 0) {
+    const sorted = [...loan.renewalHistory].sort((a, b) => (b.renewalNumber || 0) - (a.renewalNumber || 0));
+    if (sorted[0].previousDueDate) return sorted[0].previousDueDate;
+    if (sorted[0].renewalDate) return sorted[0].renewalDate;
+  }
+  return loan.startDate || null;
+}
+
+function getAuthoritativeLoanFinancials(loan, asOfDate = new Date(), dcAccount = null) {
+  if (!loan) return null;
+
+  const today = asOfDate instanceof DateTime
+    ? asOfDate.setZone(TIMEZONE).startOf('day')
+    : DateTime.fromJSDate(asOfDate instanceof Date ? asOfDate : new Date(asOfDate), { zone: TIMEZONE }).startOf('day');
+
+  const dueKolkata = loan.dueDate
+    ? DateTime.fromJSDate(loan.dueDate instanceof Date ? loan.dueDate : new Date(loan.dueDate), { zone: TIMEZONE }).startOf('day')
+    : today;
+  const diffDays = Math.round(dueKolkata.diff(today, 'days').days); // <0 overdue, 0 today, >0 upcoming
+
+  const isDailyCollection = loan.vattiType === 'DAILY_COLLECTION' || loan.vattiType === 'MEATER';
+  const isMonthlyOrDaily = loan.vattiType === 'MONTHLY' || loan.vattiType === 'DAILY';
+
+  const grossPrincipalPaise = loan.grossPrincipalPaise || loan.originalPrincipalPaise || loan.principalPaise || 0;
+  const outstandingPrincipalPaise = loan.outstandingPrincipalPaise !== undefined && loan.outstandingPrincipalPaise !== null
+    ? loan.outstandingPrincipalPaise
+    : Math.max(0, grossPrincipalPaise - (loan.totalPrincipalPaidPaise || 0));
+
+  let accruedInterestPaise = 0;
+  let outstandingInterestPaise = 0;
+  let interestToBePaidPaise = 0;
+  let unpaidRenewalPeriods = 0;
+  let completedRenewals = loan.renewalCount || loan.legacyRenewalCount || 0;
+  let dueRenewalPeriods = 0;
+  let fixedRenewalInterestPaise = 0;
+  let penaltyOutstandingPaise = 0;
+  let penaltyBreakdown = null;
+  let dcScheme = '';
+  let isOverdue = diffDays < 0;
+  let overdueDays = isOverdue ? Math.abs(diffDays) : 0;
+
+  if (isDailyCollection) {
+    const isSchemeB = loan.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS' || loan.scheme === 'EXTENDED_DAYS';
+    dcScheme = isSchemeB ? 'EXTENDED_DAYS' : 'UPFRONT_DEDUCTION';
+
+    if (isSchemeB) {
+      const dailyInstalment = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor(grossPrincipalPaise / 100) : 0);
+      const addDays = loan.calculationConfigSnapshot?.additionalInterestDays || loan.additionalInterestDays || 10;
+      const totalExtendedInterest = addDays * dailyInstalment;
+      outstandingInterestPaise = Math.max(0, totalExtendedInterest - (loan.totalInterestPaidPaise || 0));
+      interestToBePaidPaise = outstandingInterestPaise;
+      accruedInterestPaise = 0;
+    } else {
+      accruedInterestPaise = 0;
+      outstandingInterestPaise = 0;
+      interestToBePaidPaise = 0;
+    }
+
+    const penaltyRate = getLoanDailyPenaltyRate(loan);
+    const dailyInstalmentPaise = loan.dailyInstalmentPaise || (loan.totalDurationDays ? Math.floor(grossPrincipalPaise / loan.totalDurationDays) : Math.floor(grossPrincipalPaise / 100));
+
+    // Daily Collection overdue penalty calculation
+    if (diffDays < 0 && loan.status !== CONSTANTS.LOAN_STATUS.SETTLED && (outstandingPrincipalPaise > 0 || outstandingInterestPaise > 0)) {
+      const penaltyCalc = calculateDailyPenalty({
+        grossPrincipalPaise,
+        dailyRepaymentAmountPaise: dailyInstalmentPaise,
+        totalDurationDays: loan.totalDurationDays,
+        upfrontInterestPaise: loan.upfrontInterestPaise,
+        dueDate: loan.dueDate,
+        asOfDate: today.toJSDate(),
+        isFullyRepaid: outstandingPrincipalPaise === 0 && outstandingInterestPaise === 0,
+        fullRepaymentDate: loan.settledDate || null,
+        penaltyPaidPaise: loan.penaltyPaidPaise || 0,
+        penaltyRatePercent: penaltyRate,
+      });
+
+      if (penaltyCalc) {
+        penaltyOutstandingPaise = penaltyCalc.penaltyOutstandingPaise || 0;
+        overdueDays = penaltyCalc.overdueDays || overdueDays;
+        penaltyBreakdown = {
+          isPenaltyApplicable: true,
+          overduePenaltyRate: penaltyRate,
+          penaltyRatePercent: penaltyRate,
+          grossPrincipalRupees: toRupees(grossPrincipalPaise),
+          grossPrincipalPaise,
+          dailyRepaymentAmountRupees: toRupees(penaltyCalc.dailyRepaymentAmountPaise),
+          dailyPenaltyRupees: toRupees(penaltyCalc.dailyPenaltyPaise),
+          overdueDays: penaltyCalc.overdueDays,
+          cumulativePenaltyRupees: toRupees(penaltyCalc.cumulativePenaltyPaise),
+          penaltyPaidRupees: toRupees(penaltyCalc.penaltyPaidPaise),
+          penaltyOutstandingRupees: toRupees(penaltyCalc.penaltyOutstandingPaise),
+          totalAmountToCloseRupees: toRupees(outstandingPrincipalPaise + outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise),
+          dailyRepaymentAmountPaise: penaltyCalc.dailyRepaymentAmountPaise,
+          dailyPenaltyPaise: penaltyCalc.dailyPenaltyPaise,
+          cumulativePenaltyPaise: penaltyCalc.cumulativePenaltyPaise,
+          penaltyPaidPaise: penaltyCalc.penaltyPaidPaise,
+          penaltyOutstandingPaise: penaltyCalc.penaltyOutstandingPaise,
+          totalAmountToClosePaise: outstandingPrincipalPaise + outstandingInterestPaise + penaltyCalc.penaltyOutstandingPaise,
+        };
+      }
+    } else {
+      penaltyBreakdown = {
+        isPenaltyApplicable: false,
+        overduePenaltyRate: penaltyRate,
+        penaltyRatePercent: penaltyRate,
+        overdueDays: 0,
+        penaltyOutstandingRupees: 0,
+        penaltyOutstandingPaise: 0,
+      };
+    }
+  } else if (isMonthlyOrDaily) {
+    const renewalPerf = calculateRenewalPerformance({
+      vattiType: loan.vattiType,
+      originalLoanDate: loan.originalLoanDate || loan.startDate,
+      startDate: loan.startDate,
+      renewalCount: loan.renewalCount || 0,
+      legacyRenewalCount: loan.legacyRenewalCount,
+      status: loan.status,
+      asOfDate: today.toJSDate(),
+    });
+
+    unpaidRenewalPeriods = renewalPerf.unpaidRenewals || 0;
+    completedRenewals = renewalPerf.completedRenewals || 0;
+    dueRenewalPeriods = renewalPerf.dueRenewalPeriods || 0;
+
+    fixedRenewalInterestPaise = loan.currentPeriodInterestPaise ||
+      (loan.calculationConfigSnapshot?.renewalInterestRupees ? Math.round(Number(loan.calculationConfigSnapshot.renewalInterestRupees) * 100) : 0) ||
+      Math.round((grossPrincipalPaise * (loan.interestRatePercent || 0)) / 100);
+
+    interestToBePaidPaise = Math.max(0, unpaidRenewalPeriods * fixedRenewalInterestPaise);
+    outstandingInterestPaise = interestToBePaidPaise;
+    accruedInterestPaise = interestToBePaidPaise;
+
+    // Monthly & Daily Finance strictly have NO penalty
+    penaltyOutstandingPaise = 0;
+    penaltyBreakdown = {
+      isPenaltyApplicable: false,
+      overduePenaltyRate: 0,
+      penaltyRatePercent: 0,
+      overdueDays: 0,
+      penaltyOutstandingRupees: 0,
+      penaltyOutstandingPaise: 0,
+    };
+  } else {
+    // Fallback for other potential loan types
+    const calc = calculateLoanInterest({
+      vattiType: loan.vattiType,
+      principalPaise: outstandingPrincipalPaise,
+      ratePercent: loan.interestRatePercent,
+      startDate: loan.startDate,
+      asOfDate: today.toJSDate(),
+      config: loan.calculationConfigSnapshot,
+    });
+    const totalCalcInterest = calc.interestPaise || 0;
+    const totalInterestPaid = loan.totalInterestPaidPaise || 0;
+    interestToBePaidPaise = Math.max(0, totalCalcInterest - totalInterestPaid);
+    outstandingInterestPaise = interestToBePaidPaise;
+    accruedInterestPaise = interestToBePaidPaise;
+    penaltyOutstandingPaise = 0;
+    penaltyBreakdown = { isPenaltyApplicable: false, penaltyOutstandingRupees: 0, penaltyOutstandingPaise: 0 };
+  }
+
+  // Total Outstanding Formula:
+  // Daily Collection: Outstanding Principal + Outstanding Extended Interest + Penalty Outstanding
+  // Monthly & Daily Finance: Outstanding Principal + Interest to be Paid
+  const totalOutstandingPaise = isDailyCollection
+    ? (outstandingPrincipalPaise + outstandingInterestPaise + penaltyOutstandingPaise)
+    : (outstandingPrincipalPaise + interestToBePaidPaise);
+
+  const lastDuePaidDate = resolveLastDuePaidDate(loan, dcAccount);
+
+  return {
+    grossPrincipalPaise,
+    grossPrincipalRupees: toRupees(grossPrincipalPaise),
+    outstandingPrincipalPaise,
+    outstandingPrincipalRupees: toRupees(outstandingPrincipalPaise),
+    upfrontInterestPaise: loan.upfrontInterestPaise || 0,
+    upfrontInterestRupees: toRupees(loan.upfrontInterestPaise || 0),
+    interestToBePaidPaise,
+    interestToBePaidRupees: toRupees(interestToBePaidPaise),
+    accruedInterestPaise,
+    accruedInterestRupees: toRupees(accruedInterestPaise),
+    outstandingInterestPaise,
+    outstandingInterestRupees: toRupees(outstandingInterestPaise),
+    fixedRenewalInterestPaise,
+    fixedRenewalInterestRupees: toRupees(fixedRenewalInterestPaise),
+    unpaidRenewalPeriods,
+    completedRenewals,
+    dueRenewalPeriods,
+    penaltyOutstandingPaise,
+    penaltyOutstandingRupees: toRupees(penaltyOutstandingPaise),
+    penaltyBreakdown,
+    totalOutstandingPaise,
+    totalOutstandingRupees: toRupees(totalOutstandingPaise),
+    lastDuePaidDate,
+    diffDays,
+    overdueDays,
+    isOverdue,
+    dcScheme,
+  };
+}
+
 module.exports = {
   toPaise,
   toRupees,
@@ -953,4 +1251,7 @@ module.exports = {
   calculateLegacyMonthlyDates,
   calculateLegacyDailyDates,
   calculateRenewalPerformance,
+  resolveDailyCollectionLastDuePaidDate,
+  resolveLastDuePaidDate,
+  getAuthoritativeLoanFinancials,
 };

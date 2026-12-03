@@ -26,6 +26,9 @@ import {
 } from 'lucide-react';
 import api from '../api';
 import { formatINR } from '../utils/formatters';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import PrintHeader from '../components/PrintHeader';
+import { buildIrupuCashRegisterWhatsAppText } from '../utils/whatsappShare';
 
 export default function Irupu({ onNavigate }) {
   // State
@@ -366,18 +369,31 @@ export default function Irupu({ onNavigate }) {
             <span>Opening Balance</span>
           </button>
 
-          <button
-            onClick={() => window.print()}
-            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer"
-            title="Print Cash Register"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print</span>
-          </button>
+          <PrintWhatsAppActions
+            onPrint={() => window.print()}
+            whatsAppText={() => {
+              const periodLabel =
+                period === 'today'
+                  ? 'Today'
+                  : period === 'this_month'
+                  ? 'This Month'
+                  : period === 'this_year'
+                  ? 'This Year'
+                  : period === 'all'
+                  ? 'All Time'
+                  : `${startDate || 'Start'} to ${endDate || 'End'}`;
+              return buildIrupuCashRegisterWhatsAppText({
+                periodLabel,
+                summary: data?.periodSummary || {},
+              });
+            }}
+            disabled={!data?.periodSummary}
+            printLabel="Print"
+          />
 
           <button
             onClick={activeTab === 'daily_breakdown' ? handleExportDailyBreakdown : handleExportRegister}
-            className="px-3 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer"
+            className="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer min-h-[36px]"
             title="Export Excel/CSV"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
@@ -523,7 +539,8 @@ export default function Irupu({ onNavigate }) {
       </div>
 
       {/* 4. REFERENCE DIARY CARD: "Jun - 6 - 26" HANDWRITTEN DIARY SUMMARY FORMAT */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-5 sm:p-6 rounded-xl border border-slate-700 shadow-md">
+      <PrintHeader subtitle="இருப்பு (CASH IN HAND REGISTER)" alwaysVisible={false} />
+      <div className="bg-gradient-to-r from-slate-900 to-slate-800 print:bg-white print:text-slate-950 text-white p-5 sm:p-6 rounded-xl border border-slate-700 print:border-slate-300 shadow-md print-avoid-break">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700 pb-3">
           <div className="flex items-center space-x-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 font-black flex items-center justify-center text-xs">
@@ -652,8 +669,8 @@ export default function Irupu({ onNavigate }) {
       </div>
 
       {/* 5. NAVIGATION TABS */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden no-print">
-        <div className="flex border-b border-slate-200 overflow-x-auto text-xs font-bold">
+      <div className="bg-white rounded-xl border border-slate-200 print:border-none shadow-sm overflow-hidden">
+        <div className="flex border-b border-slate-200 overflow-x-auto text-xs font-bold no-print">
           <button
             onClick={() => setActiveTab('register')}
             className={`px-5 py-3.5 border-b-2 flex items-center space-x-2 transition-colors cursor-pointer whitespace-nowrap ${

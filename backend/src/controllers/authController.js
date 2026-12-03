@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { logAuditEvent } = require('../services/auditService');
+const { invalidateUserCache } = require('../middleware/auth');
 
 const login = async (req, res, next) => {
   try {
@@ -202,6 +203,7 @@ const changePassword = async (req, res, next) => {
 
     user.passwordHash = newPassword;
     await user.save();
+    invalidateUserCache(user._id);
 
     await logAuditEvent({
       action: 'CHANGE_PASSWORD',

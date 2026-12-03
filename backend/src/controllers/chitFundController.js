@@ -939,7 +939,7 @@ const recordMemberCollection = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `Payment of ${formatINR(toRupees(paidPaise))} recorded for ${member.name} (Month ${monthNum}).`,
+      message: `Payment of ${formatINR(paidPaise)} recorded for ${member.name} (Month ${monthNum}).`,
       collection: {
         receiptNumber,
         memberNumber: member.memberNumber,
@@ -1181,7 +1181,7 @@ const recordMonthlyPayout = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `Payout of ${formatINR(toRupees(finalPayoutPaise))} handed to ${member.name} for Month ${monthNum}.`,
+      message: `Payout of ${formatINR(finalPayoutPaise)} handed to ${member.name} for Month ${monthNum}.`,
       payout: {
         voucherNumber,
         month: monthNum,

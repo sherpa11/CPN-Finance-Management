@@ -35,8 +35,30 @@ function cleanString(input, fallback = '') {
   return input.trim();
 }
 
+/**
+ * Recursively strips keys starting with '$' or containing '.' to neutralize NoSQL operator injection
+ * @param {any} obj
+ * @returns {any}
+ */
+function sanitizeMongoOperators(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(sanitizeMongoOperators);
+  }
+  const clean = {};
+  for (const [key, val] of Object.entries(obj)) {
+    // Drop keys starting with '$' or containing '.'
+    if (key.startsWith('$') || key.includes('.')) {
+      continue;
+    }
+    clean[key] = typeof val === 'object' && val !== null ? sanitizeMongoOperators(val) : val;
+  }
+  return clean;
+}
+
 module.exports = {
   escapeRegex,
   sanitizeSearch,
   cleanString,
+  sanitizeMongoOperators,
 };

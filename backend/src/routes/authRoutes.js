@@ -18,6 +18,6 @@ const loginLimiter = rateLimit({
 
 router.post('/login', loginLimiter, authController.login);
 router.get('/me', authMiddleware, authController.getCurrentUser);
-router.post('/change-password', authMiddleware, authController.changePassword);
+router.post('/change-password', authMiddleware, loginLimiter, authController.changePassword);
 
 module.exports = router;

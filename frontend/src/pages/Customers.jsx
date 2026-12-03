@@ -261,6 +261,7 @@ export default function Customers({ onNavigate, onSelectCustomerForLoan }) {
 
   return (
     <div className="space-y-6">
+      <div className={selectedStatementCustomer ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Toast Notification Banner */}
       {notification && (
         <div
@@ -910,6 +911,7 @@ export default function Customers({ onNavigate, onSelectCustomerForLoan }) {
           </div>
         </div>
       )}
+      </div>
 
       {/* Statement Modal */}
       {selectedStatementCustomer && (

@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
+const { sanitizeMongoOperators } = require('./utils/sanitize');
 
 const authRoutes = require('./routes/authRoutes');
 const customerRoutes = require('./routes/customerRoutes');
@@ -64,6 +65,20 @@ if (process.env.NODE_ENV !== 'test') {
 // Body parsing
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// NoSQL operator injection sanitizer
+app.use((req, res, next) => {
+  if (req.body && typeof req.body === 'object') {
+    req.body = sanitizeMongoOperators(req.body);
+  }
+  if (req.query && typeof req.query === 'object') {
+    req.query = sanitizeMongoOperators(req.query);
+  }
+  if (req.params && typeof req.params === 'object') {
+    req.params = sanitizeMongoOperators(req.params);
+  }
+  next();
+});
 
 // Rate limiter for API routes
 const apiLimiter = rateLimit({

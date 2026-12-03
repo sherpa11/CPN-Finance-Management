@@ -3,7 +3,7 @@ const Customer = require('../models/Customer');
 const Loan = require('../models/Loan');
 const Collection = require('../models/Collection');
 const Transaction = require('../models/Transaction');
-const { toRupees } = require('../services/calculationEngine');
+const { toRupees, getAuthoritativeLoanFinancials } = require('../services/calculationEngine');
 const CONSTANTS = require('../config/constants');
 
 const TIMEZONE = CONSTANTS.DEFAULT_TIMEZONE;
@@ -94,7 +94,7 @@ const getDashboardData = async (req, res, next) => {
           },
         },
       ]),
-      // Today Due Loans (optimized: no redundant populate, explicit select + lean)
+      // Today Due Loans
       Loan.find({
         status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE] },
         dueDate: {
@@ -102,20 +102,18 @@ const getDashboardData = async (req, res, next) => {
           $lte: today.endOf('day').toJSDate(),
         },
       })
-        .select('loanId customerName customerMobile vattiType principalPaise outstandingPrincipalPaise outstandingInterestPaise dueDate')
         .sort({ dueDate: 1 })
         .lean()
         .limit(10),
-      // Overdue Loans (optimized: no redundant populate, explicit select + lean)
+      // Overdue Loans
       Loan.find({
         status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE] },
         dueDate: { $lt: today.toJSDate() },
       })
-        .select('loanId customerName customerMobile vattiType principalPaise outstandingPrincipalPaise outstandingInterestPaise dueDate')
         .sort({ dueDate: 1 })
         .lean()
         .limit(10),
-      // Upcoming Loans (next 7 days, optimized: no redundant populate, explicit select + lean)
+      // Upcoming Loans (next 7 days)
       Loan.find({
         status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE] },
         dueDate: {
@@ -123,13 +121,11 @@ const getDashboardData = async (req, res, next) => {
           $lte: today.plus({ days: 7 }).endOf('day').toJSDate(),
         },
       })
-        .select('loanId customerName customerMobile vattiType principalPaise outstandingPrincipalPaise outstandingInterestPaise dueDate')
         .sort({ dueDate: 1 })
         .lean()
         .limit(10),
-      // Recently Settled Accounts (optimized: no redundant populate, explicit select + lean)
+      // Recently Settled Accounts
       Loan.find({ status: CONSTANTS.LOAN_STATUS.SETTLED })
-        .select('loanId customerName customerMobile vattiType principalPaise outstandingPrincipalPaise outstandingInterestPaise dueDate settledDate updatedAt')
         .sort({ settledDate: -1, updatedAt: -1 })
         .lean()
         .limit(5),
@@ -229,13 +225,8 @@ const getDashboardData = async (req, res, next) => {
     });
 
     const formatLoanItem = (l) => {
-      const dueKolkata = DateTime.fromJSDate(new Date(l.dueDate), { zone: TIMEZONE }).startOf('day');
-      const diffDays = Math.round(dueKolkata.diff(today, 'days').days);
+      const fin = getAuthoritativeLoanFinancials(l);
       const isDC = l.vattiType === 'MEATER' || l.vattiType === 'DAILY_COLLECTION';
-      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
-      const effectiveOutstandingInterestPaise = isDC
-        ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0)
-        : (l.outstandingInterestPaise || 0);
       const displayType = isDC ? 'DAILY COLLECTION' : l.vattiType;
       return {
         id: l._id,
@@ -244,12 +235,12 @@ const getDashboardData = async (req, res, next) => {
         customerMobile: l.customerMobile,
         financeType: displayType,
         vattiType: isDC ? 'DAILY_COLLECTION' : l.vattiType,
-        principalRupees: toRupees(l.principalPaise),
-        outstandingPrincipalRupees: toRupees(l.outstandingPrincipalPaise),
-        outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
-        totalOutstandingRupees: toRupees(l.outstandingPrincipalPaise + effectiveOutstandingInterestPaise),
+        principalRupees: fin.grossPrincipalRupees,
+        outstandingPrincipalRupees: fin.outstandingPrincipalRupees,
+        outstandingInterestRupees: fin.interestToBePaidRupees,
+        totalOutstandingRupees: fin.totalOutstandingRupees,
         dueDate: l.dueDate,
-        daysRemainingOrOverdue: diffDays,
+        daysRemainingOrOverdue: fin.diffDays,
         settledDate: l.settledDate,
       };
     };

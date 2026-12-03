@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime } from '../utils/formatters';
 import SearchableCustomerSelect from '../components/SearchableCustomerSelect';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import StandardizedStatementCard from '../components/StandardizedStatementCard';
+import { buildCustomerFinancialStatementWhatsAppText } from '../utils/whatsappShare';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -74,6 +77,48 @@ export default function Ledger() {
     window.print();
   };
 
+  const buildLedgerStatementPayload = () => {
+    if (!ledgerData?.summary) return null;
+    const activeScopeLoans =
+      selectedLoanId !== 'ALL'
+        ? (ledgerData.loans || []).filter((l) => String(l._id) === String(selectedLoanId))
+        : ledgerData.loans || [];
+    const hasDC = activeScopeLoans.some(
+      (l) => l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER'
+    );
+    const singleLoan = activeScopeLoans.length === 1 ? activeScopeLoans[0] : null;
+    const balanceDueInterest =
+      ledgerData.summary.interestToBePaidRupees ??
+      ledgerData.summary.totalOutstandingInterestRupees ??
+      0;
+
+    return {
+      customerName: ledgerData.customer?.name,
+      customerMobile: ledgerData.customer?.mobileNumber,
+      customerCode: ledgerData.customer?.customerId,
+      loanCode: singleLoan ? singleLoan.loanId : '',
+      financeTypeLabel: singleLoan
+        ? singleLoan.vattiType === 'DAILY_COLLECTION' || singleLoan.vattiType === 'MEATER'
+          ? 'Daily Collection'
+          : singleLoan.vattiType === 'DAILY'
+          ? 'Daily Finance'
+          : 'Monthly Finance'
+        : isTamil
+        ? 'ஒருங்கிணைந்த பேரேடு'
+        : 'Customer Ledger Statement',
+      statementDate: new Date(),
+      grossPrincipal:
+        ledgerData.summary.grossPrincipalRupees ?? ledgerData.summary.totalLentRupees ?? 0,
+      lastDuePaidDate: ledgerData.summary.lastDuePaidDate || null,
+      balanceDueInterest,
+      outstandingPrincipal: ledgerData.summary.outstandingPrincipalRupees ?? 0,
+      outstandingInterest: balanceDueInterest,
+      penaltyOutstanding: ledgerData.summary.totalPenaltyOutstandingRupees ?? 0,
+      isDailyCollection: hasDC || (ledgerData.summary.totalPenaltyOutstandingRupees || 0) > 0,
+      totalOutstanding: ledgerData.summary.totalOutstandingRupees ?? 0,
+    };
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
@@ -88,13 +133,15 @@ export default function Ledger() {
           </p>
         </div>
 
-        <button
-          onClick={handlePrint}
-          className="flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer"
-        >
-          <Printer className="w-4 h-4" />
-          <span>{t('ledgers.printStatementBtn', 'Print Ledger Statement')}</span>
-        </button>
+        <PrintWhatsAppActions
+          onPrint={handlePrint}
+          whatsAppText={() => {
+            const payload = buildLedgerStatementPayload();
+            return payload ? buildCustomerFinancialStatementWhatsAppText(payload, isTamil) : '';
+          }}
+          disabled={!ledgerData}
+          printLabel={t('ledgers.printStatementBtn', 'Print Ledger Statement')}
+        />
       </div>
 
       {/* Filter Toolbar (No Print) */}
@@ -170,58 +217,21 @@ export default function Ledger() {
           {t('ledgers.selectCustomer', 'Please select a customer to view ledger.')}
         </div>
       ) : (
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
-          {/* Printable Header */}
-          <div className="text-center border-b border-slate-300 pb-4">
-            <h1 className="text-2xl font-black text-slate-950 tracking-wider">CPN RAJA</h1>
-            <p className="text-xs font-bold text-slate-600 uppercase tracking-widest">
-              FINANCE MANAGEMENT SYSTEM
-            </p>
-            <p className="text-xs text-slate-500 mt-1">{isTamil ? 'அதிகாரப்பூர்வ வாடிக்கையாளர் பேரேடு' : 'Official Account Ledger & Double-Entry Statement'}</p>
-          </div>
-
-          {/* Customer & Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-1">
-              <span className="text-[10px] text-slate-400 font-semibold uppercase">{isTamil ? 'வாடிக்கையாளர் விவரங்கள்:' : 'Account Holder:'}</span>
-              <p className="text-base font-bold text-slate-900">{ledgerData.customer?.name}</p>
-              <p className="font-mono text-slate-600">{t('customers.customerId', 'Customer ID')}: {ledgerData.customer?.customerId}</p>
-              <p className="text-slate-700">{t('common.mobile', 'Mobile')}: {ledgerData.customer?.mobileNumber}</p>
-              <p className="text-slate-500">{t('common.address', 'Address')}: {ledgerData.customer?.address || '—'}</p>
-            </div>
-
-            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 font-mono space-y-1">
-              <span className="text-[10px] text-slate-400 font-sans font-semibold uppercase">{t('ledgers.customerSummary', 'Financial Summary:')}</span>
-              <div className="flex justify-between font-sans">
-                <span>{t('ledgers.totalBorrowed', 'Total Principal Borrowed')}:</span>
-                <span className="font-bold text-slate-900">{formatINR(ledgerData.summary.totalLentRupees)}</span>
-              </div>
-              <div className="flex justify-between font-sans text-emerald-700">
-                <span>{t('ledgers.totalRepaid', 'Total Principal Repaid')}:</span>
-                <span className="font-bold">{formatINR(ledgerData.summary.totalPrincipalPaidRupees)}</span>
-              </div>
-              <div className="flex justify-between font-sans text-emerald-700">
-                <span>{t('ledgers.totalInterestPaid', 'Total Interest Repaid')}:</span>
-                <span className="font-bold">{formatINR(ledgerData.summary.totalInterestPaidRupees)}</span>
-              </div>
-              {ledgerData.summary.totalPenaltyPaidRupees > 0 && (
-                <div className="flex justify-between font-sans text-rose-700">
-                  <span>{isTamil ? 'செலுத்திய அபராதம்:' : 'Total Penalty Paid:'}</span>
-                  <span className="font-bold">{formatINR(ledgerData.summary.totalPenaltyPaidRupees)}</span>
-                </div>
-              )}
-              {ledgerData.summary.totalPenaltyOutstandingRupees > 0 && (
-                <div className="flex justify-between font-sans text-rose-700">
-                  <span>{isTamil ? 'நிலுவை அபராதம்:' : 'Total Penalty Outstanding:'}</span>
-                  <span className="font-bold">{formatINR(ledgerData.summary.totalPenaltyOutstandingRupees)}</span>
-                </div>
-              )}
-              <div className="flex justify-between font-sans text-rose-700 border-t border-slate-200 pt-1 font-bold">
-                <span>{t('ledgers.currentOutstanding', 'Total Outstanding Balance')}:</span>
-                <span>{formatINR(ledgerData.summary.totalOutstandingRupees)}</span>
-              </div>
-            </div>
-          </div>
+        <div className="bg-white p-6 print:p-0 rounded-xl border border-slate-200 print:border-none shadow-sm space-y-6">
+          {/* Standardized Financial Statement Header & Balances */}
+          {(() => {
+            const payload = buildLedgerStatementPayload();
+            return payload ? (
+              <StandardizedStatementCard
+                {...payload}
+                extraMeta={
+                  <span>
+                    Repaid Principal: <strong>{formatINR(ledgerData.summary.totalPrincipalPaidRupees)}</strong> · Repaid Interest: <strong>{formatINR(ledgerData.summary.totalInterestPaidRupees)}</strong>
+                  </span>
+                }
+              />
+            ) : null;
+          })()}
 
           {/* Ledger Table */}
           <div className="overflow-x-auto">

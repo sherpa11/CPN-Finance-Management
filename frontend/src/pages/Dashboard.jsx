@@ -26,6 +26,7 @@ import {
   Cell,
 } from 'recharts';
 import { formatINR, formatDate, getFinanceBadge, formatFinanceType } from '../utils/formatters';
+import PageSkeleton from '../components/PageSkeleton';
 import api from '../api';
 
 const CATEGORY_COLORS = ['#3b82f6', '#f59e0b', '#8b5cf6'];
@@ -37,27 +38,35 @@ export default function Dashboard({ onNavigate, onOpenCollection }) {
   const [dueTab, setDueTab] = useState('today');
 
   useEffect(() => {
+    let isMounted = true;
+    const controller = new AbortController();
+
     async function loadDashboard() {
       try {
-        const res = await api.get('/dashboard');
-        if (res.data.success) {
+        const res = await api.get('/dashboard', { signal: controller.signal });
+        if (isMounted && res.data.success) {
           setData(res.data.data);
         }
       } catch (err) {
-        console.error('Failed to load dashboard', err);
+        if (err.name !== 'CanceledError' && err.code !== 'ERR_CANCELED') {
+          console.error('Failed to load dashboard', err);
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     }
     loadDashboard();
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
   }, []);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh] text-slate-500 text-sm">
-        {t('common.loading', 'Loading financial analytics...')}
-      </div>
-    );
+    return <PageSkeleton />;
   }
 
   const summary = data?.summary || {};

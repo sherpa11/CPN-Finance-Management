@@ -21,6 +21,12 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { formatINR, formatDate, getMoiSeerBadge } from '../utils/formatters';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import PrintHeader from '../components/PrintHeader';
+import {
+  buildMoiSeerPersonWhatsAppText,
+  buildMoiSeerReportWhatsAppText,
+} from '../utils/whatsappShare';
 import api from '../api';
 
 export default function MoiSeer() {
@@ -461,8 +467,9 @@ export default function MoiSeer() {
 
   return (
     <div className="space-y-6">
+      <div className={viewingPerson ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Module Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-lg border border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-4 no-print">
         <div>
           <div className="flex items-center space-x-2.5">
             <div className="p-2 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-xl shrink-0">
@@ -499,7 +506,7 @@ export default function MoiSeer() {
       </div>
 
       {/* Top 4 Dashboard Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 no-print">
         {/* Card 1: Total Contributors */}
         <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-sm hover:border-slate-300 transition-all min-w-0">
           <div className="flex items-center justify-between text-slate-500 mb-2">
@@ -558,7 +565,7 @@ export default function MoiSeer() {
       </div>
 
       {/* Main Tab Navigation */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-bold">
+      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-bold no-print">
         {[
           { id: 'records', label: 'அனைத்து பதிவுகள் (All Records)', icon: FileText },
           { id: 'entry', label: 'பதிவு செய்க (Record Contribution)', icon: Plus },
@@ -1187,33 +1194,49 @@ export default function MoiSeer() {
       {/* TAB 4: REPORTS INSIDE MOI / SEER MODULE */}
       {activeTab === 'reports' && (
         <div className="space-y-6">
-          {/* Sub-Tabs for the 6 Reports */}
-          <div className="flex flex-wrap gap-2 text-xs font-semibold">
-            {[
-              { id: 'daily', label: '1. தினசரி அறிக்கை (Daily Report)' },
-              { id: 'date-wise', label: '2. தேதி வாரியான அறிக்கை (Date-wise)' },
-              { id: 'district-wise', label: '3. மாவட்ட அறிக்கை (District-wise)' },
-              { id: 'village-wise', label: '4. ஊர் அறிக்கை (Village-wise)' },
-              { id: 'material-wise', label: '5. பொருள் அறிக்கை (Material-wise)' },
-              { id: 'person-wise', label: '6. நபர் அறிக்கை (Person-wise)' },
-            ].map((sub) => (
-              <button
-                key={sub.id}
-                onClick={() => setReportType(sub.id)}
-                className={`px-3 py-2 rounded-lg border transition-all cursor-pointer ${
-                  reportType === sub.id
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                {sub.label}
-              </button>
-            ))}
+          {/* Sub-Tabs for the 6 Reports + Print / WhatsApp Bar */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
+            <div className="flex flex-wrap gap-2 text-xs font-semibold">
+              {[
+                { id: 'daily', label: '1. தினசரி அறிக்கை (Daily Report)' },
+                { id: 'date-wise', label: '2. தேதி வாரியான அறிக்கை (Date-wise)' },
+                { id: 'district-wise', label: '3. மாவட்ட அறிக்கை (District-wise)' },
+                { id: 'village-wise', label: '4. ஊர் அறிக்கை (Village-wise)' },
+                { id: 'material-wise', label: '5. பொருள் அறிக்கை (Material-wise)' },
+                { id: 'person-wise', label: '6. நபர் அறிக்கை (Person-wise)' },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  onClick={() => setReportType(sub.id)}
+                  className={`px-3 py-2 rounded-lg border transition-all cursor-pointer ${
+                    reportType === sub.id
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+            <PrintWhatsAppActions
+              onPrint={() => window.print()}
+              whatsAppText={() =>
+                buildMoiSeerReportWhatsAppText({
+                  reportType,
+                  reportData,
+                  reportDate,
+                  reportStartDate,
+                  reportEndDate,
+                })
+              }
+              disabled={!reportData}
+              printLabel="Print Report"
+            />
           </div>
 
           {/* Date Selector toolbar for Daily or Date-wise */}
           {(reportType === 'daily' || reportType === 'date-wise') && (
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center space-x-4 text-xs">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-4 text-xs no-print">
               {reportType === 'daily' && (
                 <div className="flex items-center space-x-2">
                   <span className="font-semibold text-slate-700">தேதி தேர்வு (Select Date):</span>
@@ -1248,7 +1271,12 @@ export default function MoiSeer() {
           )}
 
           {/* Report Display Container */}
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
+          <div className="bg-white p-6 print:p-0 rounded-xl border border-slate-200 print:border-none shadow-sm space-y-6">
+            <PrintHeader
+              subtitle="மொய் / சீர் REGISTER REPORT"
+              documentCode={reportType.toUpperCase().replace(/-/g, ' ')}
+              alwaysVisible={false}
+            />
             {reportLoading ? (
               <div className="p-12 text-center text-xs text-slate-500">Generating report...</div>
             ) : !reportData ? (
@@ -1584,6 +1612,7 @@ export default function MoiSeer() {
           </div>
         </div>
       )}
+      </div>
 
       {/* MODAL 1: REGISTER NEW PERSON */}
       {isPersonModalOpen && (
@@ -1759,18 +1788,28 @@ export default function MoiSeer() {
 
       {/* MODAL 3: VIEW PERSON HISTORY */}
       {viewingPerson && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-4 sm:p-6 border border-slate-200 max-h-[90vh] overflow-y-auto space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 overflow-y-auto printable-modal-backdrop">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-4 sm:p-6 border border-slate-200 max-h-[90vh] overflow-y-auto space-y-5 printable-modal-card printable-modal-body">
+            <PrintHeader
+              subtitle="மொய் / சீர் PERSON STATEMENT"
+              documentCode={viewingPerson.person.personId}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="font-bold text-base sm:text-lg text-slate-900">{viewingPerson.person.name}</h3>
                 <p className="text-[11px] sm:text-xs text-slate-500">
                   {viewingPerson.person.personId} • {viewingPerson.person.village}, {viewingPerson.person.district}
                 </p>
               </div>
-              <button onClick={() => setViewingPerson(null)} className="text-slate-400 hover:text-slate-600 p-1">
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center space-x-2 no-print">
+                <PrintWhatsAppActions
+                  onPrint={() => window.print()}
+                  whatsAppText={() => buildMoiSeerPersonWhatsAppText(viewingPerson)}
+                />
+                <button onClick={() => setViewingPerson(null)} className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Quick Balances */}
@@ -1825,7 +1864,7 @@ export default function MoiSeer() {
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-100">
+            <div className="flex justify-end pt-3 border-t border-slate-100 no-print">
               <button
                 onClick={() => setViewingPerson(null)}
                 className="w-full sm:w-auto px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold min-h-[38px] cursor-pointer"

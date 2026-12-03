@@ -8,8 +8,9 @@ const DailyCollectionPayment = require('../models/DailyCollectionPayment');
 const ChitMember = require('../models/ChitMember');
 const Notification = require('../models/Notification');
 const { logAuditEvent } = require('../services/auditService');
-const { toRupees, formatINR } = require('../services/calculationEngine');
+const { toRupees, formatINR, getAuthoritativeLoanFinancials } = require('../services/calculationEngine');
 const { escapeRegex } = require('../utils/sanitize');
+const { buildDailyCollectionAccountMap, getLinkedDcAccount } = require('../utils/dcLookup');
 
 // Generate sequential customer ID e.g. CPN-CUST-0001
 async function generateCustomerId() {
@@ -52,12 +53,14 @@ const listCustomers = async (req, res, next) => {
       customerQuery = customerQuery.select('customerId name mobileNumber status address');
     }
 
-    const total = await Customer.countDocuments(query);
-    const customers = await customerQuery
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit))
-      .lean();
+    const [total, customers] = await Promise.all([
+      Customer.countDocuments(query),
+      customerQuery
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(Number(limit))
+        .lean(),
+    ]);
 
     res.json({
       success: true,
@@ -80,6 +83,31 @@ const getCustomerById = async (req, res, next) => {
 
     // Fetch customer's loans with lean
     const loans = await Loan.find({ customerId: customer._id }).sort({ createdAt: -1 }).lean();
+    const dcAccountMap = await buildDailyCollectionAccountMap(loans);
+
+    let totalPenaltyOutstandingPaise = 0;
+    let totalOutstandingInterestPaise = 0;
+    let totalOutstandingPrincipalPaise = 0;
+    let totalOutstandingBalancePaise = 0;
+
+    const enrichedLoans = loans.map((l) => {
+      const fin = getAuthoritativeLoanFinancials(l, new Date(), getLinkedDcAccount(dcAccountMap, l));
+      totalPenaltyOutstandingPaise += fin.penaltyOutstandingPaise;
+      totalOutstandingInterestPaise += fin.interestToBePaidPaise;
+      totalOutstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+      totalOutstandingBalancePaise += fin.totalOutstandingPaise;
+      return {
+        ...l,
+        grossPrincipalRupees: fin.grossPrincipalRupees,
+        interestToBePaidRupees: fin.interestToBePaidRupees,
+        interestToBePaidPaise: fin.interestToBePaidPaise,
+        outstandingInterestRupees: fin.interestToBePaidRupees,
+        outstandingPrincipalRupees: fin.outstandingPrincipalRupees,
+        penaltyOutstandingRupees: fin.penaltyOutstandingRupees,
+        totalOutstandingRupees: fin.totalOutstandingRupees,
+        lastDuePaidDate: fin.lastDuePaidDate,
+      };
+    });
 
     // Fetch customer's collections with lean
     const collections = await Collection.find({ customerId: customer._id })
@@ -89,8 +117,14 @@ const getCustomerById = async (req, res, next) => {
 
     res.json({
       success: true,
-      customer,
-      loans,
+      customer: {
+        ...customer,
+        outstandingInterestPaise: totalOutstandingInterestPaise,
+        outstandingPrincipalPaise: totalOutstandingPrincipalPaise || customer.outstandingPrincipalPaise,
+        totalOutstandingPaise: totalOutstandingBalancePaise,
+        penaltyOutstandingPaise: totalPenaltyOutstandingPaise,
+      },
+      loans: enrichedLoans,
       collections,
     });
   } catch (error) {
@@ -218,21 +252,64 @@ const getCustomerStatement = async (req, res, next) => {
     const transactions = await Transaction.find({ customerId: customer._id }).sort({ date: 1, createdAt: 1 }).lean();
     const collections = await Collection.find({ customerId: customer._id, status: 'CONFIRMED' }).sort({ paymentDate: 1 }).lean();
 
+    const dcAccountMap = await buildDailyCollectionAccountMap(loans);
+
+    let totalGrossPrincipalPaise = 0;
+    let totalPenaltyOutstandingPaise = 0;
+    let totalOutstandingInterestPaise = 0;
+    let totalOutstandingPrincipalPaise = 0;
+    let totalOutstandingBalancePaise = 0;
+    let latestDuePaidDate = null;
+
+    const enrichedLoans = loans.map((l) => {
+      const fin = getAuthoritativeLoanFinancials(l, new Date(), getLinkedDcAccount(dcAccountMap, l));
+      totalGrossPrincipalPaise += fin.grossPrincipalPaise;
+      totalPenaltyOutstandingPaise += fin.penaltyOutstandingPaise;
+      totalOutstandingInterestPaise += fin.interestToBePaidPaise;
+      totalOutstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+      totalOutstandingBalancePaise += fin.totalOutstandingPaise;
+      if (fin.lastDuePaidDate) {
+        if (!latestDuePaidDate || new Date(fin.lastDuePaidDate) > new Date(latestDuePaidDate)) {
+          latestDuePaidDate = fin.lastDuePaidDate;
+        }
+      }
+
+      return {
+        ...l,
+        grossPrincipalRupees: fin.grossPrincipalRupees,
+        interestToBePaidRupees: fin.interestToBePaidRupees,
+        interestToBePaidPaise: fin.interestToBePaidPaise,
+        outstandingInterestRupees: fin.interestToBePaidRupees,
+        outstandingPrincipalRupees: fin.outstandingPrincipalRupees,
+        penaltyOutstandingRupees: fin.penaltyOutstandingRupees,
+        totalOutstandingRupees: fin.totalOutstandingRupees,
+        lastDuePaidDate: fin.lastDuePaidDate,
+        unpaidRenewalPeriods: fin.unpaidRenewalPeriods,
+        completedRenewals: fin.completedRenewals,
+        penaltyBreakdown: fin.penaltyBreakdown,
+      };
+    });
+
     res.json({
       success: true,
       statement: {
         customer,
         generatedAt: new Date(),
-        loans,
+        loans: enrichedLoans,
         transactions,
         collections,
         summary: {
+          grossPrincipalRupees: toRupees(totalGrossPrincipalPaise),
           totalLentRupees: toRupees(customer.totalLentPaise),
           totalPrincipalPaidRupees: toRupees(customer.totalPrincipalPaidPaise),
           totalInterestPaidRupees: toRupees(customer.totalInterestPaidPaise),
-          outstandingPrincipalRupees: toRupees(customer.outstandingPrincipalPaise),
-          outstandingInterestRupees: toRupees(customer.outstandingInterestPaise),
-          totalOutstandingRupees: toRupees(customer.outstandingPrincipalPaise + customer.outstandingInterestPaise),
+          totalPenaltyOutstandingRupees: toRupees(totalPenaltyOutstandingPaise),
+          totalOutstandingInterestRupees: toRupees(totalOutstandingInterestPaise),
+          interestToBePaidRupees: toRupees(totalOutstandingInterestPaise),
+          outstandingInterestRupees: toRupees(totalOutstandingInterestPaise),
+          outstandingPrincipalRupees: toRupees(totalOutstandingPrincipalPaise || customer.outstandingPrincipalPaise),
+          totalOutstandingRupees: toRupees(totalOutstandingBalancePaise),
+          lastDuePaidDate: latestDuePaidDate,
         },
       },
     });

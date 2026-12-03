@@ -3,7 +3,7 @@ const Loan = require('../models/Loan');
 const Collection = require('../models/Collection');
 const Customer = require('../models/Customer');
 const Transaction = require('../models/Transaction');
-const { toRupees } = require('../services/calculationEngine');
+const { toRupees, getAuthoritativeLoanFinancials } = require('../services/calculationEngine');
 const CONSTANTS = require('../config/constants');
 
 const TIMEZONE = CONSTANTS.DEFAULT_TIMEZONE;
@@ -138,9 +138,7 @@ const getMonthlyReport = async (req, res, next) => {
         .lean(),
       Loan.find({
         status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE] },
-      })
-        .select('outstandingPrincipalPaise outstandingInterestPaise accruedInterestPaise')
-        .lean(),
+      }).lean(),
     ]);
 
     const totalPrincipalLentPaise = loans.reduce((sum, l) => sum + (l.netDisbursementPaise !== undefined ? l.netDisbursementPaise : l.principalPaise), 0);
@@ -157,16 +155,17 @@ const getMonthlyReport = async (req, res, next) => {
     const totalPenaltyCollectedPaise = collections.reduce((sum, c) => sum + (c.penaltyAllocationPaise || 0), 0);
     const totalCollectionPaise = totalPrincipalCollectedPaise + totalInterestCollectedPaise + totalPenaltyCollectedPaise;
 
-    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + (l.outstandingPrincipalPaise || 0), 0);
-    const outstandingInterestPaise = activeLoans.reduce((sum, l) => {
-      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
-      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
-      return sum + (isDC ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0) : (l.outstandingInterestPaise || 0));
-    }, 0);
-    const totalAccruedInterestPaise = activeLoans.reduce((sum, l) => {
-      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
-      return sum + (isDC ? 0 : (l.accruedInterestPaise || 0));
-    }, 0);
+    let outstandingPrincipalPaise = 0;
+    let outstandingInterestPaise = 0;
+    let totalOutstandingPaise = 0;
+
+    for (const l of activeLoans) {
+      const fin = getAuthoritativeLoanFinancials(l);
+      outstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+      outstandingInterestPaise += fin.interestToBePaidPaise;
+      totalOutstandingPaise += fin.totalOutstandingPaise;
+    }
+    const totalAccruedInterestPaise = outstandingInterestPaise;
 
     // Finance Type Breakdown (Monthly, Daily, Daily Collection)
     const vattiTypes = ['MONTHLY', 'DAILY', 'DAILY_COLLECTION'];
@@ -238,9 +237,7 @@ const getYearlyReport = async (req, res, next) => {
         .lean(),
       Loan.find({
         status: { $in: [CONSTANTS.LOAN_STATUS.ACTIVE, CONSTANTS.LOAN_STATUS.OVERDUE] },
-      })
-        .select('outstandingPrincipalPaise outstandingInterestPaise')
-        .lean(),
+      }).lean(),
     ]);
 
     const totalPrincipalLentPaise = loans.reduce((sum, l) => sum + l.principalPaise, 0);
@@ -248,12 +245,16 @@ const getYearlyReport = async (req, res, next) => {
     const totalInterestCollectedPaise = collections.reduce((sum, c) => sum + c.interestAllocationPaise, 0);
     const totalPenaltyCollectedPaise = collections.reduce((sum, c) => sum + (c.penaltyAllocationPaise || 0), 0);
 
-    const outstandingPrincipalPaise = activeLoans.reduce((sum, l) => sum + (l.outstandingPrincipalPaise || 0), 0);
-    const outstandingInterestPaise = activeLoans.reduce((sum, l) => {
-      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
-      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
-      return sum + (isDC ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0) : (l.outstandingInterestPaise || 0));
-    }, 0);
+    let outstandingPrincipalPaise = 0;
+    let outstandingInterestPaise = 0;
+    let totalOutstandingPaise = 0;
+
+    for (const l of activeLoans) {
+      const fin = getAuthoritativeLoanFinancials(l);
+      outstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+      outstandingInterestPaise += fin.interestToBePaidPaise;
+      totalOutstandingPaise += fin.totalOutstandingPaise;
+    }
 
     res.json({
       success: true,
@@ -267,7 +268,7 @@ const getYearlyReport = async (req, res, next) => {
           totalCollectionRupees: toRupees(totalPrincipalCollectedPaise + totalInterestCollectedPaise + totalPenaltyCollectedPaise),
           outstandingPrincipalRupees: toRupees(outstandingPrincipalPaise),
           outstandingInterestRupees: toRupees(outstandingInterestPaise),
-          totalOutstandingRupees: toRupees(outstandingPrincipalPaise + outstandingInterestPaise),
+          totalOutstandingRupees: toRupees(totalOutstandingPaise),
           loansIssuedCount: loans.length,
           collectionsCount: collections.length,
         },
@@ -332,8 +333,18 @@ const getCategoryReport = async (req, res, next) => {
       const totalPrincipalPaidPaise = allLoans.reduce((s, l) => s + l.totalPrincipalPaidPaise, 0);
       const totalInterestPaidPaise = allLoans.reduce((s, l) => s + l.totalInterestPaidPaise, 0);
       const totalPenaltyPaidPaise = cat === 'MONTHLY' ? 0 : allLoans.reduce((s, l) => s + (l.penaltyPaidPaise || 0), 0);
-      const outstandingPrincipalPaise = activeLoans.reduce((s, l) => s + l.outstandingPrincipalPaise, 0);
-      const outstandingInterestPaise = activeLoans.reduce((s, l) => s + l.outstandingInterestPaise, 0);
+      let outstandingPrincipalPaise = 0;
+      let outstandingInterestPaise = 0;
+      let totalPenaltyOutstandingPaise = 0;
+      let totalOutstandingPaise = 0;
+
+      for (const l of activeLoans) {
+        const fin = getAuthoritativeLoanFinancials(l);
+        outstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+        outstandingInterestPaise += fin.interestToBePaidPaise;
+        totalPenaltyOutstandingPaise += fin.penaltyOutstandingPaise;
+        totalOutstandingPaise += fin.totalOutstandingPaise;
+      }
 
       results.push({
         financeType: cat === 'DAILY_COLLECTION' ? 'DAILY COLLECTION' : cat,
@@ -345,9 +356,10 @@ const getCategoryReport = async (req, res, next) => {
         totalPrincipalCollectedRupees: toRupees(totalPrincipalPaidPaise),
         totalInterestCollectedRupees: toRupees(totalInterestPaidPaise),
         totalPenaltyCollectedRupees: toRupees(totalPenaltyPaidPaise),
+        penaltyOutstandingRupees: toRupees(totalPenaltyOutstandingPaise),
         outstandingPrincipalRupees: toRupees(outstandingPrincipalPaise),
         outstandingInterestRupees: toRupees(outstandingInterestPaise),
-        totalOutstandingRupees: toRupees(outstandingPrincipalPaise + outstandingInterestPaise),
+        totalOutstandingRupees: toRupees(totalOutstandingPaise),
         isPendingOwnerConfirmation: false,
         calculationStatus: 'Active Formula',
       });

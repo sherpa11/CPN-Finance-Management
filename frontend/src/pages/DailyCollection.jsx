@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Layers,
   Search,
@@ -24,11 +24,20 @@ import {
   Coins,
   Edit2,
   Trash2,
+  FileText,
+  X,
 } from 'lucide-react';
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
 import EditDailyCollectionModal from '../components/EditDailyCollectionModal';
 import DeleteFinanceModal from '../components/DeleteFinanceModal';
 import ExistingDailyCollectionModal from '../components/ExistingDailyCollectionModal';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import PrintHeader from '../components/PrintHeader';
+import StandardizedStatementCard from '../components/StandardizedStatementCard';
+import {
+  buildCustomerFinancialStatementWhatsAppText,
+  buildDailyCollectionSheetWhatsAppText,
+} from '../utils/whatsappShare';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -54,6 +63,9 @@ export default function DailyCollection({ onNavigate }) {
 
   // Existing / Legacy Daily Collection Modal State
   const [isLegacyModalOpen, setIsLegacyModalOpen] = useState(false);
+
+  // Statement Print Preview Modal (from Accounts List)
+  const [statementPreviewAccount, setStatementPreviewAccount] = useState(null);
 
   // Load Customers for Dropdown
   useEffect(() => {
@@ -120,6 +132,48 @@ export default function DailyCollection({ onNavigate }) {
       setLoadingSummary(false);
     }
   };
+
+  const effectiveSummary = useMemo(() => {
+    if (summary && summary.totalActiveAccounts > 0) return summary;
+    if (!accounts || accounts.length === 0) return summary || {};
+    let grossPrincipal = 0;
+    let netDisbursed = 0;
+    let upfrontInterest = 0;
+    let totalCollected = 0;
+    let totalOutstanding = 0;
+    let activeCount = 0;
+    let completedCount = 0;
+    let todayExpected = 0;
+
+    for (const acc of accounts) {
+      const st = (acc.status || '').toUpperCase();
+      if (st === 'COMPLETED') {
+        completedCount++;
+      } else {
+        activeCount++;
+        todayExpected += acc.dailyInstalmentRupees || (acc.dailyInstalmentPaise ? acc.dailyInstalmentPaise / 100 : 0);
+      }
+      grossPrincipal += acc.grossPrincipalRupees || (acc.grossPrincipalPaise ? acc.grossPrincipalPaise / 100 : 0);
+      netDisbursed += acc.netDisbursementRupees || (acc.netDisbursementPaise ? acc.netDisbursementPaise / 100 : 0);
+      upfrontInterest += acc.upfrontInterestRupees || (acc.upfrontInterestPaise ? acc.upfrontInterestPaise / 100 : 0);
+      totalCollected += acc.totalCollectedRupees || (acc.totalCollectedPaise ? acc.totalCollectedPaise / 100 : 0);
+      totalOutstanding += acc.totalOutstandingRupees || (acc.totalOutstandingPaise ? acc.totalOutstandingPaise / 100 : 0);
+    }
+
+    return {
+      ...summary,
+      totalActiveAccounts: summary?.totalActiveAccounts || activeCount,
+      grossPrincipalDisbursedRupees: summary?.grossPrincipalDisbursedRupees || grossPrincipal,
+      netDisbursedRupees: summary?.netDisbursedRupees || netDisbursed,
+      upfrontInterestDeductedRupees: summary?.upfrontInterestDeductedRupees || upfrontInterest,
+      totalCollectionsReceivedRupees: summary?.totalCollectionsReceivedRupees || totalCollected,
+      totalOutstandingBalanceRupees: summary?.totalOutstandingBalanceRupees || totalOutstanding,
+      todayExpectedRupees: summary?.todayExpectedRupees || todayExpected,
+      todayActualRupees: summary?.todayActualRupees || 0,
+      missedCollectionsCount: summary?.missedCollectionsCount || 0,
+      completedAccountsCount: summary?.completedAccountsCount || completedCount,
+    };
+  }, [summary, accounts]);
 
   // Load Accounts
   const loadAccounts = async (searchTerm = debouncedSearch) => {
@@ -264,10 +318,42 @@ export default function DailyCollection({ onNavigate }) {
     }
   };
 
+  const buildDcStatementPayload = (acc) => {
+    if (!acc) return null;
+    const grossPrincipal = acc.grossPrincipalRupees ?? (acc.grossPrincipalPaise || 0) / 100;
+    const outstandingPrincipal = acc.outstandingPrincipalRupees ?? (acc.outstandingPrincipalPaise || 0) / 100;
+    const balanceDueInterest =
+      acc.scheme === 'EXTENDED_DAYS'
+        ? (acc.interestToBePaidRupees ?? acc.outstandingInterestRupees ?? (acc.outstandingInterestPaise || 0) / 100)
+        : 0;
+    const penaltyOutstanding = acc.penaltyBreakdown?.penaltyOutstandingRupees ?? 0;
+    const totalOutstanding =
+      acc.penaltyBreakdown?.totalAmountToCloseRupees ??
+      (outstandingPrincipal + balanceDueInterest + penaltyOutstanding);
+
+    return {
+      customerName: acc.customerName,
+      customerMobile: acc.customerMobile,
+      customerCode: acc.customerCode,
+      loanCode: acc.accountId,
+      financeTypeLabel: `Daily Collection (${acc.scheme === 'EXTENDED_DAYS' ? 'Scheme B - Extended Days' : 'Scheme A - Upfront Deduction'})`,
+      statementDate: new Date(),
+      grossPrincipal,
+      lastDuePaidDate: acc.lastDuePaidDate || null,
+      balanceDueInterest,
+      outstandingPrincipal,
+      outstandingInterest: balanceDueInterest,
+      penaltyOutstanding,
+      isDailyCollection: true,
+      totalOutstanding,
+    };
+  };
+
   return (
     <div className="space-y-6">
+      <div className={statementPreviewAccount ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Top Header */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center space-x-2.5">
             <Layers className="w-6 h-6 text-emerald-600" />
@@ -307,74 +393,74 @@ export default function DailyCollection({ onNavigate }) {
       </div>
 
       {/* 10 Summary KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 no-print">
         {/* Card 1 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t('dailyCollection.totalActive', 'Total Active')}</p>
-          <p className="text-lg font-black text-slate-900 mt-0.5">{summary?.totalActiveAccounts ?? 0}</p>
+          <p className="text-lg font-black text-slate-900 mt-0.5">{effectiveSummary?.totalActiveAccounts ?? 0}</p>
           <p className="text-[10px] text-slate-500">{isTamil ? 'செயலில் உள்ள கணக்குகள்' : 'Active Accounts'}</p>
         </div>
 
         {/* Card 2 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{t('dailyCollection.grossPrincipal', 'Gross Principal')}</p>
-          <p className="text-lg font-black text-slate-900 mt-0.5">{formatINR(summary?.grossPrincipalDisbursedRupees ?? 0)}</p>
+          <p className="text-lg font-black text-slate-900 mt-0.5">{formatINR(effectiveSummary?.grossPrincipalDisbursedRupees ?? 0)}</p>
           <p className="text-[10px] text-slate-500">{isTamil ? 'வழங்கப்பட்ட அசல்' : 'Disbursed Capital'}</p>
         </div>
 
         {/* Card 3 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">{t('dailyCollection.netDisbursed', 'Net Disbursed')}</p>
-          <p className="text-lg font-black text-emerald-700 mt-0.5">{formatINR(summary?.netDisbursedRupees ?? 0)}</p>
+          <p className="text-lg font-black text-emerald-700 mt-0.5">{formatINR(effectiveSummary?.netDisbursedRupees ?? 0)}</p>
           <p className="text-[10px] text-emerald-600">{isTamil ? 'வாடிக்கையாளருக்கு கொடுத்த பணம்' : 'Cash Given to Borrowers'}</p>
         </div>
 
         {/* Card 4 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-purple-600">{t('dailyCollection.upfrontInterest', 'Upfront Interest')}</p>
-          <p className="text-lg font-black text-purple-700 mt-0.5">{formatINR(summary?.upfrontInterestDeductedRupees ?? 0)}</p>
+          <p className="text-lg font-black text-purple-700 mt-0.5">{formatINR(effectiveSummary?.upfrontInterestDeductedRupees ?? 0)}</p>
           <p className="text-[10px] text-purple-500">{isTamil ? 'பிடித்தம் செய்த வட்டி' : 'Deducted at Inception'}</p>
         </div>
 
         {/* Card 5 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-blue-600">{t('dailyCollection.totalCollected', 'Total Collected')}</p>
-          <p className="text-lg font-black text-blue-700 mt-0.5">{formatINR(summary?.totalCollectionsReceivedRupees ?? 0)}</p>
+          <p className="text-lg font-black text-blue-700 mt-0.5">{formatINR(effectiveSummary?.totalCollectionsReceivedRupees ?? 0)}</p>
           <p className="text-[10px] text-blue-500">{isTamil ? 'மொத்த வசூல்' : 'Gross Recovered'}</p>
         </div>
 
         {/* Card 6 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600">{t('dailyCollection.outstanding', 'Outstanding')}</p>
-          <p className="text-lg font-black text-rose-700 mt-0.5">{formatINR(summary?.totalOutstandingBalanceRupees ?? 0)}</p>
+          <p className="text-lg font-black text-rose-700 mt-0.5">{formatINR(effectiveSummary?.totalOutstandingBalanceRupees ?? 0)}</p>
           <p className="text-[10px] text-rose-500">{isTamil ? 'நிலுவைத் தொகை' : 'Remaining Balance'}</p>
         </div>
 
         {/* Card 7 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{t('dailyCollection.todayExpected', 'Today Expected')}</p>
-          <p className="text-lg font-black text-slate-900 mt-0.5">{formatINR(summary?.todayExpectedRupees ?? 0)}</p>
+          <p className="text-lg font-black text-slate-900 mt-0.5">{formatINR(effectiveSummary?.todayExpectedRupees ?? 0)}</p>
           <p className="text-[10px] text-slate-400">{isTamil ? 'இன்றைய திட்டமிட்ட வசூல்' : 'Scheduled for Today'}</p>
         </div>
 
         {/* Card 8 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">{t('dailyCollection.todayCollected', 'Today Collected')}</p>
-          <p className="text-lg font-black text-emerald-700 mt-0.5">{formatINR(summary?.todayActualRupees ?? 0)}</p>
+          <p className="text-lg font-black text-emerald-700 mt-0.5">{formatINR(effectiveSummary?.todayActualRupees ?? 0)}</p>
           <p className="text-[10px] text-emerald-500">{isTamil ? 'இன்று வசூலானது' : 'Received Today'}</p>
         </div>
 
         {/* Card 9 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-rose-500">{t('dailyCollection.missedCollections', 'Missed Collections')}</p>
-          <p className="text-lg font-black text-rose-700 mt-0.5">{summary?.missedCollectionsCount ?? 0}</p>
+          <p className="text-lg font-black text-rose-700 mt-0.5">{effectiveSummary?.missedCollectionsCount ?? 0}</p>
           <p className="text-[10px] text-rose-500">{isTamil ? 'தவறிய தவணைகள்' : 'Unpaid Scheduled Days'}</p>
         </div>
 
         {/* Card 10 */}
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">{t('dailyCollection.completed', 'Completed')}</p>
-          <p className="text-lg font-black text-emerald-800 mt-0.5">{summary?.completedAccountsCount ?? 0}</p>
+          <p className="text-lg font-black text-emerald-800 mt-0.5">{effectiveSummary?.completedAccountsCount ?? 0}</p>
           <p className="text-[10px] text-emerald-600">{isTamil ? 'முடிந்த கணக்குகள்' : 'Fully Settled Accounts'}</p>
         </div>
       </div>
@@ -400,7 +486,7 @@ export default function DailyCollection({ onNavigate }) {
       )}
 
       {/* View Switcher Tabs */}
-      <div className="flex border-b border-slate-200 bg-white px-2 sm:px-4 rounded-xl shadow-sm text-xs font-bold overflow-x-auto whitespace-nowrap">
+      <div className="flex border-b border-slate-200 bg-white px-2 sm:px-4 rounded-xl shadow-sm text-xs font-bold overflow-x-auto whitespace-nowrap no-print">
         <button
           onClick={() => setActiveView('accounts')}
           className={`py-3.5 px-3 sm:px-4 border-b-2 flex items-center space-x-2 transition-all cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] ${
@@ -586,6 +672,11 @@ export default function DailyCollection({ onNavigate }) {
                               <span>{t('dailyCollection.openTracker', 'Open Tracker')}</span>
                               <ArrowRight className="w-3 h-3" />
                             </button>
+                            <PrintWhatsAppActions
+                              compact
+                              onPrint={() => setStatementPreviewAccount(acc)}
+                              whatsAppText={() => buildCustomerFinancialStatementWhatsAppText(buildDcStatementPayload(acc), isTamil)}
+                            />
                             <button
                               onClick={() => setEditModalAccount(acc)}
                               className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
@@ -616,7 +707,7 @@ export default function DailyCollection({ onNavigate }) {
       {activeView === 'tracker' && (
         <div className="space-y-5">
           {/* Account Selector Bar */}
-          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 no-print">
             <div className="flex items-center space-x-3 w-full sm:w-auto">
               <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Select Account:</span>
               <select
@@ -633,7 +724,7 @@ export default function DailyCollection({ onNavigate }) {
             </div>
 
             {selectedAccountData && (
-              <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs font-mono text-slate-600">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs font-mono text-slate-600">
                 <span>
                   Start: <strong className="font-sans text-slate-900">{formatDate(selectedAccountData.startDate)}</strong>
                 </span>
@@ -643,9 +734,14 @@ export default function DailyCollection({ onNavigate }) {
                 <span>
                   Instalment: <strong className="text-emerald-700">{formatINR(selectedAccountData.dailyInstalmentRupees)}/day</strong>
                 </span>
+                <PrintWhatsAppActions
+                  onPrint={() => window.print()}
+                  whatsAppText={() => buildCustomerFinancialStatementWhatsAppText(buildDcStatementPayload(selectedAccountData), isTamil)}
+                  printLabel={isTamil ? 'அறிக்கை அச்சிடு' : 'Print Statement'}
+                />
                 <button
                   onClick={() => setEditModalAccount(selectedAccountData)}
-                  className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center space-x-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition-colors cursor-pointer font-sans"
                   title="Edit Daily Collection Account"
                 >
                   <Edit2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -653,7 +749,7 @@ export default function DailyCollection({ onNavigate }) {
                 </button>
                 <button
                   onClick={() => setDeleteTargetAccount(selectedAccountData)}
-                  className="flex items-center space-x-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center space-x-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-bold transition-colors cursor-pointer font-sans"
                   title="Delete Daily Collection Account"
                 >
                   <Trash2 className="w-3.5 h-3.5 text-rose-600" />
@@ -672,7 +768,17 @@ export default function DailyCollection({ onNavigate }) {
               Select an account to view visual day tracker.
             </div>
           ) : (
-            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-200 shadow-sm space-y-6">
+            <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-200 shadow-sm print:border-none print:p-0 space-y-6">
+              {/* Standardized Customer Financial Statement Card */}
+              <StandardizedStatementCard
+                {...buildDcStatementPayload(selectedAccountData)}
+                extraMeta={
+                  <span>
+                    Duration: <strong>{selectedAccountData.totalDurationDays || 100} Days</strong> · Daily: <strong>{formatINR(selectedAccountData.dailyInstalmentRupees)}/day</strong> · Collected: <strong>{selectedAccountData.daysCompleted}/{selectedAccountData.totalDurationDays || 100}</strong>
+                  </span>
+                }
+              />
+
               {/* Account Hero Summary */}
               <div className="p-3.5 sm:p-4 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-4 text-xs">
                 <div>
@@ -970,8 +1076,13 @@ export default function DailyCollection({ onNavigate }) {
 
       {/* VIEW 3: TODAY'S COLLECTION SHEET & FIELD DUE */}
       {activeView === 'today-sheet' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between pb-4 border-b border-slate-200 gap-3">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 print:border-none print:p-0 space-y-4">
+          <PrintHeader
+            subtitle="DAILY COLLECTION FIELD SHEET (கள வசூல் பட்டியல்)"
+            documentCode={formatDate(sheetDate)}
+            alwaysVisible={false}
+          />
+          <div className="flex flex-col sm:flex-row items-center justify-between pb-4 border-b border-slate-200 gap-3 no-print">
             <div>
               <h3 className="text-base font-bold text-slate-900">Daily Collection Sheet (கள வசூல் பட்டியல்)</h3>
               <p className="text-xs text-slate-500">
@@ -979,20 +1090,18 @@ export default function DailyCollection({ onNavigate }) {
               </p>
             </div>
 
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <input
                 type="date"
                 value={sheetDate}
                 onChange={(e) => setSheetDate(e.target.value)}
                 className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-800"
               />
-              <button
-                onClick={() => window.print()}
-                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer no-print"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Sheet</span>
-              </button>
+              <PrintWhatsAppActions
+                onPrint={() => window.print()}
+                whatsAppText={() => buildDailyCollectionSheetWhatsAppText({ sheetDate, sheetData })}
+                printLabel={isTamil ? 'பட்டியல் அச்சிடு' : 'Print Sheet'}
+              />
             </div>
           </div>
 
@@ -1054,6 +1163,7 @@ export default function DailyCollection({ onNavigate }) {
           </div>
         </div>
       )}
+      </div>
 
       {/* DAY PAYMENT MODAL */}
       {activeDayModal && selectedAccountData && (
@@ -1285,6 +1395,48 @@ export default function DailyCollection({ onNavigate }) {
           }
         }}
       />
+
+      {/* Daily Collection Account Statement Print Preview Modal */}
+      {statementPreviewAccount && (() => {
+        const stmtPayload = buildDcStatementPayload(statementPreviewAccount);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 overflow-y-auto printable-modal-backdrop">
+            <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden my-4 max-h-[92vh] flex flex-col printable-modal-card">
+              <div className="bg-slate-900 text-white px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 no-print shrink-0">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <h3 className="font-bold text-xs sm:text-sm truncate">
+                    Daily Collection Statement · {statementPreviewAccount.accountId}
+                  </h3>
+                </div>
+                <div className="flex items-center space-x-2 shrink-0">
+                  <PrintWhatsAppActions
+                    onPrint={() => window.print()}
+                    whatsAppText={() => buildCustomerFinancialStatementWhatsAppText(stmtPayload, isTamil)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setStatementPreviewAccount(null)}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 sm:p-6 overflow-y-auto space-y-4 printable-modal-body">
+                <StandardizedStatementCard
+                  {...stmtPayload}
+                  extraMeta={
+                    <span>
+                      Duration: <strong>{statementPreviewAccount.totalDurationDays || 100} Days</strong> · Collected: <strong>{statementPreviewAccount.daysCompleted}/{statementPreviewAccount.totalDurationDays || 100} Days</strong>
+                    </span>
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

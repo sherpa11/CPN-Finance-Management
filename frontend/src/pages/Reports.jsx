@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { formatINR, formatDate } from '../utils/formatters';
 import { useLanguage } from '../context/LanguageContext';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import { buildFinancialReportWhatsAppText } from '../utils/whatsappShare';
 import api from '../api';
 
 function formatCategoryName(name) {
@@ -114,6 +116,76 @@ export default function Reports() {
     }
   };
 
+  const buildReportWhatsAppMessage = () => {
+    if (activeReportTab === 'daily' && dailyData) {
+      return buildFinancialReportWhatsAppText({
+        reportTitle: `Daily Report (${formatDate(dailyDate)})`,
+        summaryLines: [
+          `Loans Issued: ${dailyData.summary.loansIssuedCount}`,
+          `Principal Lent: ${formatINR(dailyData.summary.principalLentRupees)}`,
+          `Principal Collected: ${formatINR(dailyData.summary.principalCollectedRupees)}`,
+          `Interest Collected: ${formatINR(dailyData.summary.interestCollectedRupees)}`,
+          `Penalty Collected: ${formatINR(dailyData.summary.penaltyCollectedRupees || 0)}`,
+        ],
+      });
+    }
+    if (activeReportTab === 'monthly' && monthlyData) {
+      return buildFinancialReportWhatsAppText({
+        reportTitle: `Monthly Report (${monthlyData.monthName} ${selectedYear})`,
+        summaryLines: [
+          `Capital Lent: ${formatINR(monthlyData.summary.totalPrincipalLentRupees)}`,
+          `Principal Returned: ${formatINR(monthlyData.summary.totalPrincipalCollectedRupees)}`,
+          `Interest Realized: ${formatINR(monthlyData.summary.totalInterestCollectedRupees)}`,
+          `Penalty Realized: ${formatINR(monthlyData.summary.totalPenaltyCollectedRupees || 0)}`,
+          `Outstanding Principal: ${formatINR(monthlyData.summary.outstandingPrincipalRupees)}`,
+          `Total Outstanding: ${formatINR(monthlyData.summary.totalOutstandingRupees)}`,
+        ],
+      });
+    }
+    if (activeReportTab === 'yearly' && yearlyData) {
+      return buildFinancialReportWhatsAppText({
+        reportTitle: `Yearly Report (${selectedYear})`,
+        summaryLines: [
+          `Annual Lending: ${formatINR(yearlyData.summary.totalPrincipalLentRupees)}`,
+          `Principal Collected: ${formatINR(yearlyData.summary.totalPrincipalCollectedRupees)}`,
+          `Interest Income: ${formatINR(yearlyData.summary.totalInterestCollectedRupees)}`,
+          `Penalty Income: ${formatINR(yearlyData.summary.totalPenaltyCollectedRupees || 0)}`,
+          `Total Outstanding: ${formatINR(yearlyData.summary.totalOutstandingRupees)}`,
+        ],
+      });
+    }
+    if (activeReportTab === 'customer' && customerData) {
+      const totalOut = customerData.reduce((s, c) => s + Number(c.totalOutstandingRupees || 0), 0);
+      return buildFinancialReportWhatsAppText({
+        reportTitle: 'Customer Ledger Summary Report',
+        summaryLines: [
+          `Total Customers: ${customerData.length}`,
+          `Total Outstanding Portfolio: ${formatINR(totalOut)}`,
+        ],
+      });
+    }
+    if (activeReportTab === 'category' && categoryData) {
+      return buildFinancialReportWhatsAppText({
+        reportTitle: 'Finance Category Breakdown',
+        summaryLines: categoryData.map(
+          (c) => `${formatCategoryName(c.financeType || c.vattiType)}: Active ${c.activeLoans} | Outstanding ${formatINR(c.totalOutstandingRupees)}`
+        ),
+      });
+    }
+    if (activeReportTab === 'daily-collection-reports' && dcReportData) {
+      return buildFinancialReportWhatsAppText({
+        reportTitle: `Daily Collection Report (${dcReportType.replace(/-/g, ' ').toUpperCase()})`,
+        summaryLines: Array.isArray(dcReportData.data)
+          ? [`Records Found: ${dcReportData.data.length}`]
+          : Object.entries(dcReportData.data || {})
+              .filter(([, v]) => !Array.isArray(v))
+              .slice(0, 8)
+              .map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1')}: ${typeof v === 'number' && k.toLowerCase().includes('rupees') ? formatINR(v) : v}`),
+      });
+    }
+    return buildFinancialReportWhatsAppText({ reportTitle: 'Financial Report', summaryLines: [] });
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -136,13 +208,11 @@ export default function Reports() {
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
             <span>{t('reports.exportExcelBtn', 'Export Excel / CSV')}</span>
           </button>
-          <button
-            onClick={() => window.print()}
-            className="w-full sm:w-auto flex items-center justify-center space-x-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow-sm transition-colors min-h-[38px] cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{t('reports.printReportBtn', 'Print Report')}</span>
-          </button>
+          <PrintWhatsAppActions
+            onPrint={() => window.print()}
+            whatsAppText={buildReportWhatsAppMessage}
+            printLabel={t('reports.printReportBtn', 'Print Report')}
+          />
         </div>
       </div>
 

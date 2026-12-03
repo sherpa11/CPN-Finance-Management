@@ -59,7 +59,7 @@ export default function Navbar({ onNavigate, currentTab, onToggleMobileMenu, isM
   }, []);
 
   return (
-    <header className="bg-slate-900 border-b border-slate-800 text-white sticky top-0 z-30 shadow-md">
+    <header className="bg-slate-900 border-b border-slate-800 text-white sticky top-0 z-30 shadow-md no-print">
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
         {/* Left: Mobile Hamburger + Brand Logo */}
         <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">

@@ -27,6 +27,12 @@ import {
 import api from '../api';
 import { formatINR, formatDate, formatDateTime } from '../utils/formatters';
 import SearchableCustomerSelect from '../components/SearchableCustomerSelect';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import PrintHeader from '../components/PrintHeader';
+import {
+  buildChitGroupReportWhatsAppText,
+  buildChitMemberStatementWhatsAppText,
+} from '../utils/whatsappShare';
 
 export default function ChitFund() {
   // Navigation & Group Selection
@@ -619,8 +625,9 @@ export default function ChitFund() {
 
   return (
     <div className="space-y-6">
+      <div className={isMemberReportModalOpen ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Top Banner Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-4 sm:p-6 rounded-2xl border border-indigo-900/40 shadow-xl text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-4 sm:p-6 rounded-2xl border border-indigo-900/40 shadow-xl text-white flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
         <div className="space-y-1">
           <div className="flex items-center space-x-3">
             <div className="p-2 sm:p-2.5 bg-amber-500/20 rounded-xl border border-amber-500/30 text-amber-400 shrink-0">
@@ -649,7 +656,7 @@ export default function ChitFund() {
       </div>
 
       {/* KPI Cards Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5 no-print">
         <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-sm space-y-1 min-w-0">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">Total Chits</p>
           <p className="text-base sm:text-lg font-black text-slate-900 font-mono truncate">{summary.totalGroups}</p>
@@ -700,7 +707,7 @@ export default function ChitFund() {
       </div>
 
       {/* Chit Selector Bar */}
-      <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+      <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 no-print">
         {/* Category Pills */}
         <div className="flex items-center space-x-2 overflow-x-auto pb-1 md:pb-0">
           {[
@@ -746,8 +753,8 @@ export default function ChitFund() {
 
       {/* Selected Chit Hero Banner */}
       {selectedGroup && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 bg-slate-50/50">
+        <div className="bg-white rounded-xl border border-slate-200 print:border-none shadow-sm overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 bg-slate-50/50 no-print">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-0.5 bg-blue-600 text-white text-[11px] font-black rounded-md tracking-wider">
@@ -794,7 +801,7 @@ export default function ChitFund() {
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center space-x-1 px-3 sm:px-4 border-b border-slate-200 overflow-x-auto text-xs font-bold text-slate-600">
+          <div className="flex items-center space-x-1 px-3 sm:px-4 border-b border-slate-200 overflow-x-auto text-xs font-bold text-slate-600 no-print">
             {[
               { id: 'overview', label: 'மேற்பார்வை (Overview)', icon: Layers },
               { id: 'members', label: `உறுப்பினர்கள் (${selectedGroup.memberCount}/20)`, icon: Users },
@@ -1484,9 +1491,14 @@ export default function ChitFund() {
 
           {/* TAB 6: REPORTS */}
           {activeTab === 'reports' && (
-            <div className="p-6 space-y-6">
+            <div className="p-6 print:p-0 space-y-6">
+              <PrintHeader
+                subtitle="CHIT FUND GROUP REPORT"
+                documentCode={selectedGroup?.chitId}
+                alwaysVisible={false}
+              />
               {/* Reports Sub-nav */}
-              <div className="flex items-center space-x-2 pb-3 border-b border-slate-200 overflow-x-auto">
+              <div className="flex items-center space-x-2 pb-3 border-b border-slate-200 overflow-x-auto no-print">
                 {[
                   { id: 'monthly-collection', label: '1. Monthly Collection' },
                   { id: 'monthly-payout', label: '2. Monthly Payout' },
@@ -1589,23 +1601,36 @@ export default function ChitFund() {
                 </div>
 
                 {/* Export & Print */}
-                <div className="flex items-center space-x-2 self-end lg:self-auto pt-2 lg:pt-0">
+                <div className="flex flex-wrap items-center gap-2 self-end lg:self-auto pt-2 lg:pt-0">
                   <button
                     type="button"
                     onClick={exportActiveReportCSV}
-                    className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm min-h-[34px]"
+                    className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm min-h-[36px]"
                   >
                     <Download className="w-3.5 h-3.5 text-blue-600" />
                     <span>Export CSV</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm min-h-[34px]"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Print Report</span>
-                  </button>
+                  <PrintWhatsAppActions
+                    onPrint={() => window.print()}
+                    whatsAppText={() => {
+                      const rows = Array.isArray(reportData?.data) ? reportData.data : [];
+                      const totalCollected = rows.reduce((acc, r) => acc + (r.paidRupees || r.receivedRupees || 0), 0);
+                      const totalExpected = reportData?.totalExpectedRupees || rows.reduce((acc, r) => acc + (r.expectedRupees || 0), 0);
+                      const totalPending = reportData?.totalPendingRupees !== undefined ? reportData.totalPendingRupees : Math.max(0, totalExpected - totalCollected);
+                      return buildChitGroupReportWhatsAppText({
+                        group: selectedGroup,
+                        reportType: activeReportType,
+                        month: selectedReportMonth,
+                        summary: {
+                          totalExpected: totalExpected > 0 ? totalExpected : undefined,
+                          totalCollected: totalCollected > 0 ? totalCollected : undefined,
+                          totalPending: totalPending > 0 ? totalPending : undefined,
+                          extraNote: `Rows Included: ${rows.length}`,
+                        },
+                      });
+                    }}
+                    printLabel="Print Report"
+                  />
                 </div>
               </div>
 
@@ -2442,6 +2467,7 @@ export default function ChitFund() {
           </button>
         </div>
       )}
+      </div>
 
       {/* MODAL 1: CREATE CHIT GROUP */}
       {isCreateModalOpen && (
@@ -2921,10 +2947,10 @@ export default function ChitFund() {
 
       {/* MODAL 5: DEDICATED MEMBER PAYMENT REPORT MODAL (Direct access from Collections/Members) */}
       {isMemberReportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 overflow-y-auto printable-modal-backdrop">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto printable-modal-card">
             {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 no-print">
               <div className="flex items-center space-x-2">
                 <FileText className="w-5 h-5 text-blue-600 shrink-0" />
                 <div>
@@ -2959,9 +2985,26 @@ export default function ChitFund() {
                 No payment history available for this member.
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-4 printable-modal-body">
+                <PrintHeader
+                  subtitle="CHIT FUND MEMBER PAYMENT STATEMENT"
+                  documentCode={memberReportModalData?.member ? `${memberReportModalData.group?.chitId || ''} · Slot ${String(memberReportModalData.member.memberNumber).padStart(2, '0')}` : ''}
+                />
+                {memberReportModalData?.member && (
+                  <div className="bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-3 text-xs flex flex-wrap justify-between gap-2 print-avoid-break">
+                    <div>
+                      <span className="text-slate-500">Member:</span>{' '}
+                      <strong className="text-slate-900">{memberReportModalData.member.name}</strong> ({memberReportModalData.member.mobile})
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Chit Group:</span>{' '}
+                      <strong className="text-slate-900">{memberReportModalData.group?.name} ({memberReportModalData.group?.chitId})</strong>
+                    </div>
+                  </div>
+                )}
+
                 {/* Filter and Actions Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs no-print">
                   <div className="flex items-center space-x-2">
                     <label className="font-bold text-slate-700">Filter Month:</label>
                     <select
@@ -2978,23 +3021,19 @@ export default function ChitFund() {
                     </select>
                   </div>
 
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => exportMemberPaymentCSV(memberReportModalData)}
-                      className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm"
+                      className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm min-h-[36px]"
                     >
                       <Download className="w-3.5 h-3.5 text-blue-600" />
                       <span>Export CSV</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Print</span>
-                    </button>
+                    <PrintWhatsAppActions
+                      onPrint={() => window.print()}
+                      whatsAppText={() => buildChitMemberStatementWhatsAppText(memberReportModalData)}
+                    />
                   </div>
                 </div>
 

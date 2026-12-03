@@ -32,6 +32,9 @@ import SearchableCustomerSelect from '../components/SearchableCustomerSelect';
 import ExistingLoanModal from '../components/ExistingLoanModal';
 import EditLoanModal from '../components/EditLoanModal';
 import DeleteFinanceModal from '../components/DeleteFinanceModal';
+import PrintWhatsAppActions from '../components/PrintWhatsAppActions';
+import StandardizedStatementCard from '../components/StandardizedStatementCard';
+import { buildCustomerFinancialStatementWhatsAppText } from '../utils/whatsappShare';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -45,7 +48,16 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
   const [totalLoans, setTotalLoans] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+
+  // Debounce search input to prevent rapid unnecessary API queries
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Summary Metrics
   const [metrics, setMetrics] = useState({
@@ -143,7 +155,7 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
         limit: 100,
       };
       if (statusFilter !== 'ALL') params.status = statusFilter;
-      if (search.trim()) params.search = search.trim();
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
       const res = await api.get('/loans', { params });
       if (res.data?.success) {
@@ -191,7 +203,7 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
 
   useEffect(() => {
     fetchMonthlyLoans();
-  }, [statusFilter, search]);
+  }, [statusFilter, debouncedSearch]);
 
   // Live Calculation for New Monthly Finance Disbursement
   const pAmount = parseFloat(grossPrincipal) || 0;
@@ -416,6 +428,7 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
 
   return (
     <div className="space-y-6">
+      <div className={selectedLoanForDetails ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Top Banner & Title */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -1081,27 +1094,68 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
           </div>
         </div>
       )}
+      </div>
 
       {/* LOAN DETAILS & STATEMENT MODAL */}
-      {selectedLoanForDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full border border-slate-200 overflow-hidden my-6 max-h-[90vh] flex flex-col">
+      {selectedLoanForDetails && (() => {
+        const grossPrincipal =
+          selectedLoanForDetails.grossPrincipalRupees !== undefined
+            ? selectedLoanForDetails.grossPrincipalRupees
+            : (selectedLoanForDetails.grossPrincipalPaise || selectedLoanForDetails.principalPaise || 0) / 100;
+        const outstandingPrincipal =
+          selectedLoanForDetails.outstandingPrincipalRupees !== undefined
+            ? selectedLoanForDetails.outstandingPrincipalRupees
+            : (selectedLoanForDetails.outstandingPrincipalPaise || 0) / 100;
+        const balanceDueInterest =
+          selectedLoanForDetails.interestToBePaidRupees !== undefined
+            ? selectedLoanForDetails.interestToBePaidRupees
+            : (selectedLoanForDetails.interestToBePaidPaise || selectedLoanForDetails.outstandingInterestPaise || 0) / 100;
+        const totalOutstanding =
+          selectedLoanForDetails.totalOutstandingRupees !== undefined
+            ? selectedLoanForDetails.totalOutstandingRupees
+            : outstandingPrincipal + balanceDueInterest;
+        const lastDuePaidDate =
+          selectedLoanForDetails.lastDuePaidDate ||
+          selectedLoanForDetails.legacyLastPaidThroughDate ||
+          selectedLoanForDetails.currentPeriodStartDate ||
+          selectedLoanForDetails.startDate;
+
+        const statementPayload = {
+          customerName: selectedLoanForDetails.customerName,
+          customerMobile: selectedLoanForDetails.customerMobile,
+          customerCode: selectedLoanForDetails.customerCode,
+          loanCode: selectedLoanForDetails.loanId,
+          financeTypeLabel: 'Monthly Finance',
+          statementDate: new Date(),
+          grossPrincipal,
+          lastDuePaidDate,
+          balanceDueInterest,
+          outstandingPrincipal,
+          outstandingInterest: balanceDueInterest,
+          penaltyOutstanding: 0,
+          isDailyCollection: false,
+          totalOutstanding,
+        };
+
+        return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 sm:p-4 overflow-y-auto printable-modal-backdrop">
+          <div className="bg-white rounded-xl shadow-2xl max-w-3xl w-full border border-slate-200 overflow-hidden my-6 max-h-[90vh] flex flex-col printable-modal-card">
             {/* Modal Header */}
-            <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between no-print shrink-0">
+            <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 no-print shrink-0">
               <div className="flex items-center space-x-2">
                 <FileText className="w-5 h-5 text-amber-400" />
                 <h3 className="font-bold text-sm">
                   Monthly Finance Statement · {selectedLoanForDetails.loanId}
                 </h3>
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => {
                     const loanToEdit = selectedLoanForDetails;
                     setSelectedLoanForDetails(null);
                     setEditModalLoan(loanToEdit);
                   }}
-                  className="flex items-center space-x-1 px-3 py-1.5 bg-blue-700 hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center space-x-1 px-3 py-1.5 bg-blue-700 hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer min-h-[36px]"
                   title="Edit Loan Details"
                 >
                   <Edit2 className="w-4 h-4" />
@@ -1113,19 +1167,16 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
                     setSelectedLoanForDetails(null);
                     setDeleteTargetLoan(loanToDelete);
                   }}
-                  className="flex items-center space-x-1 px-3 py-1.5 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                  className="flex items-center space-x-1 px-3 py-1.5 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer min-h-[36px]"
                   title="Delete Loan"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>{t('monthlyFinance.deleteBtn', 'Delete')}</span>
                 </button>
-                <button
-                  onClick={() => window.print()}
-                  className="flex items-center space-x-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print Statement</span>
-                </button>
+                <PrintWhatsAppActions
+                  onPrint={() => window.print()}
+                  whatsAppText={() => buildCustomerFinancialStatementWhatsAppText(statementPayload, isTamil)}
+                />
                 <button
                   onClick={() => setSelectedLoanForDetails(null)}
                   className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -1136,132 +1187,42 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
             </div>
 
             {/* Modal Body */}
-            <div className="p-5 sm:p-6 overflow-y-auto text-xs space-y-5">
-              {/* Printable Header */}
-              <div className="text-center border-b border-slate-200 pb-3">
-                <h2 className="text-xl font-black text-slate-950 tracking-wider">CPN RAJA</h2>
-                <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest">
-                  FINANCE MANAGEMENT SYSTEM · MONTHLY FINANCE STATEMENT
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Generated on {formatDateTime(new Date())}
-                </p>
-              </div>
+            <div className="p-5 sm:p-6 overflow-y-auto text-xs space-y-5 printable-modal-body">
+              {/* Standardized Customer Financial Statement Summary */}
+              <StandardizedStatementCard
+                {...statementPayload}
+                extraMeta={
+                  <span>
+                    Rate: <strong>{selectedLoanForDetails.interestRatePercent}%</strong> · Maturity Due: <strong>{formatDate(selectedLoanForDetails.dueDate)}</strong>
+                  </span>
+                }
+              />
 
-              {/* Customer & Loan Overview */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200 space-y-1">
-                  <p className="text-slate-400 font-bold uppercase text-[10px]">Borrower Information</p>
-                  <p className="font-bold text-sm text-slate-900">{selectedLoanForDetails.customerName}</p>
-                  <p className="font-mono text-slate-600">Mobile: {selectedLoanForDetails.customerMobile}</p>
-                  <p className="text-slate-500">Loan ID: <span className="font-mono font-bold text-blue-700">{selectedLoanForDetails.loanId}</span></p>
+              {/* Additional Loan Overview */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 print-avoid-break">
+                <div className="bg-slate-50 border border-slate-200 p-2.5 rounded-lg">
+                  <p className="text-[10px] text-slate-500 uppercase font-bold">Disbursed Date</p>
+                  <p className="font-bold text-slate-900 mt-0.5">{formatDate(selectedLoanForDetails.originalLoanDate || selectedLoanForDetails.startDate)}</p>
                 </div>
-
-                <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200 space-y-1">
-                  <p className="text-slate-400 font-bold uppercase text-[10px]">Disbursement Snapshot</p>
-                  <p className="text-slate-600">Disbursed Date: <span className="font-bold text-slate-900">{formatDate(selectedLoanForDetails.startDate)}</span></p>
-                  <p className="text-slate-600">Maturity Due Date: <span className="font-bold text-slate-900">{formatDate(selectedLoanForDetails.dueDate)}</span></p>
-                  <p className="text-slate-600">Monthly Interest Rate: <span className="font-bold text-slate-900">{selectedLoanForDetails.interestRatePercent}%</span></p>
-                  {!selectedLoanForDetails.isLegacyLoan && (() => {
-                    const metrics = calculateRenewalPerformance(selectedLoanForDetails);
-                    return (
-                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200 text-xs">
-                        <span className="text-slate-500 font-medium">{t('statement.completedRenewals', 'Completed Renewals')}:</span>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          {metrics.completedRenewals} {t('statement.renewals', 'renewals')}
-                        </span>
-                        <span className="text-slate-500 font-medium ml-1">{t('statement.unpaidRenewals', 'Unpaid Renewals')}:</span>
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
-                          metrics.unpaidRenewals > 0
-                            ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                            : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        }`}>
-                          {metrics.unpaidRenewals} {t('statement.periods', 'periods')}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                <div className="bg-purple-50/60 border border-purple-200 p-2.5 rounded-lg">
+                  <p className="text-[10px] text-purple-700 uppercase font-bold">Upfront Interest (Retained)</p>
+                  <p className="font-bold text-purple-800 mt-0.5">{formatINR((selectedLoanForDetails.upfrontInterestPaise || 0) / 100)}</p>
                 </div>
-              </div>
-
-              {/* Existing / Legacy Loan Banner */}
-              {selectedLoanForDetails.isLegacyLoan && (() => {
-                const legacyMetrics = calculateRenewalPerformance(selectedLoanForDetails);
-                return (
-                  <div className="bg-amber-50/80 border border-amber-300 rounded-lg p-3.5 space-y-2">
-                    <div className="flex items-center space-x-2 text-amber-900 font-bold">
-                      <Layers className="w-4 h-4 text-amber-600" />
-                      <span>Existing / Legacy Loan Opening Record</span>
+                <div className="bg-emerald-50/60 border border-emerald-200 p-2.5 rounded-lg">
+                  <p className="text-[10px] text-emerald-700 uppercase font-bold">Principal Repaid</p>
+                  <p className="font-bold text-emerald-800 mt-0.5">{formatINR((selectedLoanForDetails.totalPrincipalPaidPaise || 0) / 100)}</p>
+                </div>
+                {(() => {
+                  const metrics = calculateRenewalPerformance(selectedLoanForDetails);
+                  return (
+                    <div className="bg-slate-50 border border-slate-200 p-2.5 rounded-lg">
+                      <p className="text-[10px] text-slate-500 uppercase font-bold">Renewals Status</p>
+                      <p className="font-bold text-slate-900 mt-0.5 font-mono">
+                        {metrics.completedRenewals} Paid · <span className={metrics.unpaidRenewals > 0 ? 'text-rose-700' : 'text-emerald-700'}>{metrics.unpaidRenewals} Unpaid</span>
+                      </p>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-[11px]">
-                      <div>
-                        <span className="text-slate-500 block mb-0.5">Original Loan Date:</span>
-                        <span className="font-bold text-slate-800">{formatDate(selectedLoanForDetails.originalLoanDate || selectedLoanForDetails.startDate)}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block mb-0.5">Original Principal:</span>
-                        <span className="font-bold font-mono text-slate-800">{formatINR((selectedLoanForDetails.originalPrincipalPaise || selectedLoanForDetails.principalPaise) / 100)}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block mb-0.5">Last Paid-Through:</span>
-                        <span className="font-bold font-mono text-slate-800">{formatDate(selectedLoanForDetails.legacyLastPaidThroughDate || selectedLoanForDetails.currentPeriodStartDate)}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block mb-0.5">{t('statement.completedRenewals', 'Completed Renewals')}:</span>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          {legacyMetrics.completedRenewals} {t('statement.renewals', 'renewals')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block mb-0.5">{t('statement.unpaidRenewals', 'Unpaid Renewals')}:</span>
-                        {legacyMetrics.isReconciliationRequired ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                            {t('statement.reconciliationRequired', 'Reconciliation Required')}
-                          </span>
-                        ) : (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
-                            legacyMetrics.unpaidRenewals > 0
-                              ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                              : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                          }`}>
-                            {legacyMetrics.unpaidRenewals} {t('statement.periods', 'periods')}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Financial Balance Summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-blue-50/60 border border-blue-200 p-3 rounded-lg text-center">
-                  <p className="text-[10px] text-blue-700 font-bold uppercase">Gross Principal</p>
-                  <p className="text-base font-black text-blue-900 mt-0.5">
-                    {formatINR((selectedLoanForDetails.grossPrincipalPaise || selectedLoanForDetails.principalPaise || 0) / 100)}
-                  </p>
-                </div>
-
-                <div className="bg-rose-50/60 border border-rose-200 p-3 rounded-lg text-center">
-                  <p className="text-[10px] text-rose-700 font-bold uppercase">Upfront Interest</p>
-                  <p className="text-base font-black text-rose-700 mt-0.5">
-                    {formatINR((selectedLoanForDetails.upfrontInterestPaise || 0) / 100)}
-                  </p>
-                </div>
-
-                <div className="bg-emerald-50/60 border border-emerald-200 p-3 rounded-lg text-center">
-                  <p className="text-[10px] text-emerald-700 font-bold uppercase">Principal Repaid</p>
-                  <p className="text-base font-black text-emerald-700 mt-0.5">
-                    {formatINR((selectedLoanForDetails.totalPrincipalPaidPaise || 0) / 100)}
-                  </p>
-                </div>
-
-                <div className="bg-amber-50/60 border border-amber-200 p-3 rounded-lg text-center">
-                  <p className="text-[10px] text-amber-800 font-bold uppercase">Remaining Balance</p>
-                  <p className="text-base font-black text-amber-900 mt-0.5">
-                    {formatINR((selectedLoanForDetails.outstandingPrincipalPaise || 0) / 100)}
-                  </p>
-                </div>
+                  );
+                })()}
               </div>
 
               {/* Renewal History Table */}
@@ -1359,7 +1320,8 @@ export default function MonthlyFinance({ onNavigate, preselectedCustomer }) {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* QUICK RECORD COLLECTION MODAL */}
       {isCollectionModalOpen && collectionTargetLoan && (

@@ -1,7 +1,8 @@
 const Transaction = require('../models/Transaction');
 const Loan = require('../models/Loan');
 const Customer = require('../models/Customer');
-const { toRupees } = require('../services/calculationEngine');
+const { toRupees, getAuthoritativeLoanFinancials } = require('../services/calculationEngine');
+const { buildDailyCollectionAccountMap, getLinkedDcAccount } = require('../utils/dcLookup');
 
 /**
  * Get Detailed Ledger for a specific Loan
@@ -49,12 +50,8 @@ const getLoanLedger = async (req, res, next) => {
       performedBy: t.performedBy,
     }));
 
-    const isDC = loan.vattiType === 'DAILY_COLLECTION' || loan.vattiType === 'MEATER';
-    const isSchemeB = isDC && loan.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
-    const effectiveOutstandingInterestPaise = isDC
-      ? (isSchemeB ? (loan.outstandingInterestPaise || 0) : 0)
-      : (loan.outstandingInterestPaise || 0);
-    const effectiveAccruedInterestPaise = isDC ? 0 : (loan.accruedInterestPaise || 0);
+    const dcAccountMap = await buildDailyCollectionAccountMap([loan]);
+    const fin = getAuthoritativeLoanFinancials(loan, new Date(), getLinkedDcAccount(dcAccountMap, loan));
 
     res.json({
       success: true,
@@ -62,16 +59,22 @@ const getLoanLedger = async (req, res, next) => {
         loan,
         customer: loan.customerId,
         summary: {
-          originalPrincipalRupees: toRupees(loan.principalPaise),
+          originalPrincipalRupees: fin.grossPrincipalRupees,
+          grossPrincipalRupees: fin.grossPrincipalRupees,
           upfrontInterestRupees: toRupees(loan.upfrontInterestPaise || 0),
           totalPrincipalPaidRupees: toRupees(loan.totalPrincipalPaidPaise),
           totalInterestPaidRupees: toRupees(loan.totalInterestPaidPaise),
           penaltyPaidRupees: toRupees(loan.penaltyPaidPaise || 0),
-          penaltyOutstandingRupees: toRupees(loan.penaltyOutstandingPaise || 0),
-          accruedInterestRupees: toRupees(effectiveAccruedInterestPaise),
-          outstandingPrincipalRupees: toRupees(loan.outstandingPrincipalPaise),
-          outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
-          totalOutstandingRupees: toRupees(loan.outstandingPrincipalPaise + effectiveOutstandingInterestPaise + (loan.penaltyOutstandingPaise || 0)),
+          penaltyOutstandingRupees: fin.penaltyOutstandingRupees,
+          interestToBePaidRupees: fin.interestToBePaidRupees,
+          interestToBePaidPaise: fin.interestToBePaidPaise,
+          accruedInterestRupees: fin.interestToBePaidRupees,
+          outstandingPrincipalRupees: fin.outstandingPrincipalRupees,
+          outstandingInterestRupees: fin.interestToBePaidRupees,
+          totalOutstandingRupees: fin.totalOutstandingRupees,
+          lastDuePaidDate: fin.lastDuePaidDate,
+          unpaidRenewalPeriods: fin.unpaidRenewalPeriods,
+          completedRenewals: fin.completedRenewals,
         },
         transactions: formattedTxns,
       },
@@ -139,28 +142,77 @@ const getCustomerLedger = async (req, res, next) => {
       performedBy: t.performedBy,
     }));
 
-    const totalPenaltyPaidPaise = loans.reduce((s, l) => s + (l.penaltyPaidPaise || 0), 0);
-    const totalPenaltyOutstandingPaise = loans.reduce((s, l) => s + (l.penaltyOutstandingPaise || 0), 0);
-    const effectiveCustomerOutstandingInterestPaise = loans.reduce((s, l) => {
-      const isDC = l.vattiType === 'DAILY_COLLECTION' || l.vattiType === 'MEATER';
-      const isSchemeB = isDC && l.calculationConfigSnapshot?.scheme === 'EXTENDED_DAYS';
-      return s + (isDC ? (isSchemeB ? (l.outstandingInterestPaise || 0) : 0) : (l.outstandingInterestPaise || 0));
-    }, 0);
+    const dcAccountMap = await buildDailyCollectionAccountMap(loans);
+
+    const enrichedLoans = loans.map((l) => {
+      const fin = getAuthoritativeLoanFinancials(l, new Date(), getLinkedDcAccount(dcAccountMap, l));
+      return {
+        ...l,
+        grossPrincipalRupees: fin.grossPrincipalRupees,
+        interestToBePaidRupees: fin.interestToBePaidRupees,
+        interestToBePaidPaise: fin.interestToBePaidPaise,
+        outstandingInterestRupees: fin.interestToBePaidRupees,
+        outstandingPrincipalRupees: fin.outstandingPrincipalRupees,
+        penaltyOutstandingRupees: fin.penaltyOutstandingRupees,
+        totalOutstandingRupees: fin.totalOutstandingRupees,
+        lastDuePaidDate: fin.lastDuePaidDate,
+        unpaidRenewalPeriods: fin.unpaidRenewalPeriods,
+        completedRenewals: fin.completedRenewals,
+        penaltyBreakdown: fin.penaltyBreakdown,
+      };
+    });
+
+    const summaryLoans = (loanId && loanId !== 'ALL')
+      ? enrichedLoans.filter((l) => String(l._id) === String(loanId))
+      : enrichedLoans;
+
+    let totalGrossPrincipalPaise = 0;
+    let totalPrincipalPaidInScopePaise = 0;
+    let totalInterestPaidInScopePaise = 0;
+    let totalPenaltyPaidPaise = 0;
+    let totalPenaltyOutstandingPaise = 0;
+    let totalOutstandingInterestPaise = 0;
+    let totalOutstandingPrincipalPaise = 0;
+    let totalOutstandingBalancePaise = 0;
+    let latestDuePaidDate = null;
+
+    for (const l of summaryLoans) {
+      const fin = getAuthoritativeLoanFinancials(l, new Date(), getLinkedDcAccount(dcAccountMap, l));
+      totalGrossPrincipalPaise += fin.grossPrincipalPaise;
+      totalPrincipalPaidInScopePaise += (l.totalPrincipalPaidPaise || 0);
+      totalInterestPaidInScopePaise += (l.totalInterestPaidPaise || 0);
+      totalPenaltyPaidPaise += (l.penaltyPaidPaise || 0);
+      totalPenaltyOutstandingPaise += fin.penaltyOutstandingPaise;
+      totalOutstandingInterestPaise += fin.interestToBePaidPaise;
+      totalOutstandingPrincipalPaise += fin.outstandingPrincipalPaise;
+      totalOutstandingBalancePaise += fin.totalOutstandingPaise;
+      if (fin.lastDuePaidDate) {
+        if (!latestDuePaidDate || new Date(fin.lastDuePaidDate) > new Date(latestDuePaidDate)) {
+          latestDuePaidDate = fin.lastDuePaidDate;
+        }
+      }
+    }
+
+    const isFilteredSingleLoan = Boolean(loanId && loanId !== 'ALL' && summaryLoans.length === 1);
 
     res.json({
       success: true,
       ledger: {
         customer,
-        loans,
+        loans: enrichedLoans,
         summary: {
-          totalLentRupees: toRupees(customer.totalLentPaise),
-          totalPrincipalPaidRupees: toRupees(customer.totalPrincipalPaidPaise),
-          totalInterestPaidRupees: toRupees(customer.totalInterestPaidPaise),
+          grossPrincipalRupees: toRupees(totalGrossPrincipalPaise),
+          totalLentRupees: isFilteredSingleLoan ? toRupees(totalGrossPrincipalPaise) : toRupees(customer.totalLentPaise),
+          totalPrincipalPaidRupees: isFilteredSingleLoan ? toRupees(totalPrincipalPaidInScopePaise) : toRupees(customer.totalPrincipalPaidPaise),
+          totalInterestPaidRupees: isFilteredSingleLoan ? toRupees(totalInterestPaidInScopePaise) : toRupees(customer.totalInterestPaidPaise),
           totalPenaltyPaidRupees: toRupees(totalPenaltyPaidPaise),
           totalPenaltyOutstandingRupees: toRupees(totalPenaltyOutstandingPaise),
-          outstandingPrincipalRupees: toRupees(customer.outstandingPrincipalPaise),
-          outstandingInterestRupees: toRupees(effectiveCustomerOutstandingInterestPaise),
-          totalOutstandingRupees: toRupees(customer.outstandingPrincipalPaise + effectiveCustomerOutstandingInterestPaise + totalPenaltyOutstandingPaise),
+          totalOutstandingInterestRupees: toRupees(totalOutstandingInterestPaise),
+          interestToBePaidRupees: toRupees(totalOutstandingInterestPaise),
+          outstandingInterestRupees: toRupees(totalOutstandingInterestPaise),
+          outstandingPrincipalRupees: toRupees(totalOutstandingPrincipalPaise),
+          totalOutstandingRupees: toRupees(totalOutstandingBalancePaise),
+          lastDuePaidDate: latestDuePaidDate,
         },
         transactions: formattedTxns,
       },

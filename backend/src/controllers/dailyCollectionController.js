@@ -19,6 +19,7 @@ const {
   calculateDailyCollectionSchemeA,
   calculateDailyCollectionSchemeB,
   calculateDailyPenalty,
+  resolveDailyCollectionLastDuePaidDate,
 } = require('../services/calculationEngine');
 const CONSTANTS = require('../config/constants');
 const { DateTime } = require('luxon');
@@ -718,7 +719,7 @@ const createLegacyDailyCollectionAccount = async (req, res, next) => {
     if (duplicate) {
       return res.status(400).json({
         success: false,
-        message: `A legacy Daily Collection account (${duplicate.accountId}) already exists for ${customer.name} with gross principal ₹${formatINR(toRupees(grossPaise))} dated ${originalLoanDate}.`,
+        message: `A legacy Daily Collection account (${duplicate.accountId}) already exists for ${customer.name} with gross principal ${formatINR(grossPaise)} dated ${originalLoanDate}.`,
       });
     }
 
@@ -982,7 +983,7 @@ const createLegacyDailyCollectionAccount = async (req, res, next) => {
         balancePenaltyPaise: 0,
         balanceTotalPaise: outstandingPrincipalPaise,
         referenceId: accountId,
-        remarks: `Existing Daily Collection / Opening Balance (${accountId}, Original: ₹${formatINR(toRupees(grossPaise))}, Paid: ${daysCompleted}/${duration} days, Collected: ₹${formatINR(toRupees(totalCollectedPaise))})`,
+        remarks: `Existing Daily Collection / Opening Balance (${accountId}, Original: ${formatINR(grossPaise)}, Paid: ${daysCompleted}/${duration} days, Collected: ${formatINR(totalCollectedPaise)})`,
         performedBy: req.user?.username || 'admin',
       });
 
@@ -1096,6 +1097,15 @@ const getDailyCollectionAccounts = async (req, res, next) => {
       DailyCollectionAccount.countDocuments(query),
     ]);
 
+    const accountIds = accounts.map((a) => a._id);
+    const confirmedPayments = accountIds.length > 0
+      ? await DailyCollectionPayment.aggregate([
+          { $match: { collectionAccountId: { $in: accountIds }, status: 'CONFIRMED' } },
+          { $group: { _id: '$collectionAccountId', lastPaidDate: { $max: '$paymentDate' } } },
+        ])
+      : [];
+    const lastPaidMap = new Map(confirmedPayments.map((p) => [String(p._id), p.lastPaidDate]));
+
     const accountsWithPenalty = accounts.map((acc) => {
       const penaltyRate = getDailyCollectionPenaltyRate(acc);
       const penaltyCalc = calculateDailyPenalty({
@@ -1111,6 +1121,12 @@ const getDailyCollectionAccounts = async (req, res, next) => {
         penaltyRatePercent: penaltyRate,
       });
 
+      const outstandingInterestPaise = acc.scheme === 'EXTENDED_DAYS' ? (acc.outstandingInterestPaise || 0) : 0;
+      const lastDuePaidDate = lastPaidMap.get(String(acc._id))
+        || (acc.daysCompleted > 0 && acc.startDate
+          ? getKolkataDate(acc.startDate).plus({ days: acc.daysCompleted - 1 }).toJSDate()
+          : null);
+
       return {
         ...acc,
         overduePenaltyRate: penaltyRate,
@@ -1119,7 +1135,11 @@ const getDailyCollectionAccounts = async (req, res, next) => {
         netDisbursementRupees: toRupees(acc.netDisbursementPaise),
         dailyInstalmentRupees: toRupees(acc.dailyInstalmentPaise),
         totalCollectedRupees: toRupees(acc.totalCollectedPaise),
+        outstandingPrincipalRupees: toRupees(acc.outstandingPrincipalPaise),
+        outstandingInterestRupees: toRupees(outstandingInterestPaise),
+        interestToBePaidRupees: toRupees(outstandingInterestPaise),
         totalOutstandingRupees: toRupees(acc.totalOutstandingPaise),
+        lastDuePaidDate,
         progressPercent: acc.totalRepaymentPaise > 0
           ? Number(((acc.totalCollectedPaise / acc.totalRepaymentPaise) * 100).toFixed(1))
           : 0,
@@ -1257,6 +1277,9 @@ const getDailyCollectionAccountById = async (req, res, next) => {
       totalAmountToClosePaise: account.totalOutstandingPaise + penaltyCalc.penaltyOutstandingPaise,
     };
 
+    const lastDuePaidDate = resolveDailyCollectionLastDuePaidDate(account, payments);
+    const effectiveOutstandingInterestPaise = account.scheme === 'EXTENDED_DAYS' ? (account.outstandingInterestPaise || 0) : 0;
+
     res.json({
       success: true,
       account: {
@@ -1270,7 +1293,11 @@ const getDailyCollectionAccountById = async (req, res, next) => {
         totalCollectedRupees: toRupees(account.totalCollectedPaise),
         principalCollectedRupees: toRupees(account.principalCollectedPaise),
         interestCollectedRupees: toRupees(account.interestCollectedPaise),
+        outstandingPrincipalRupees: toRupees(account.outstandingPrincipalPaise),
+        outstandingInterestRupees: toRupees(effectiveOutstandingInterestPaise),
+        interestToBePaidRupees: toRupees(effectiveOutstandingInterestPaise),
         totalOutstandingRupees: toRupees(account.totalOutstandingPaise),
+        lastDuePaidDate,
         penaltyBreakdown,
         schedule: scheduleList,
         payments: payments.map((p) => ({
@@ -1983,25 +2010,16 @@ const getDailyCollectionDashboardSummary = async (req, res, next) => {
       allAccounts,
       todayPayments,
     ] = await Promise.all([
-      DailyCollectionAccount.countDocuments({ status: 'ACTIVE' }),
-      DailyCollectionAccount.countDocuments({ status: 'COMPLETED' }),
-      DailyCollectionAccount.countDocuments({ status: 'OVERDUE' }),
-      DailyCollectionAccount.find({}, {
-        grossPrincipalPaise: 1,
-        netDisbursementPaise: 1,
-        upfrontInterestPaise: 1,
-        additionalInterestDays: 1,
-        dailyInstalmentPaise: 1,
-        totalCollectedPaise: 1,
-        totalOutstandingPaise: 1,
-        scheme: 1,
-        status: 1,
-        daysMissed: 1,
-        schedule: { $elemMatch: { scheduledDate: { $gte: todayStart, $lte: todayEnd } } },
-      }).lean(),
+      DailyCollectionAccount.countDocuments({ status: { $in: ['ACTIVE', 'Active', 'active'] } }),
+      DailyCollectionAccount.countDocuments({ status: { $in: ['COMPLETED', 'Completed', 'completed'] } }),
+      DailyCollectionAccount.countDocuments({ status: { $in: ['OVERDUE', 'Overdue', 'overdue'] } }),
+      DailyCollectionAccount.find(
+        {},
+        'grossPrincipalPaise netDisbursementPaise upfrontInterestPaise additionalInterestDays dailyInstalmentPaise totalCollectedPaise totalOutstandingPaise scheme status daysMissed startDate expectedCompletionDate'
+      ).lean(),
       DailyCollectionPayment.find({
         paymentDate: { $gte: todayStart, $lte: todayEnd },
-        status: 'CONFIRMED',
+        status: { $in: ['CONFIRMED', 'Confirmed', 'confirmed', 'PAID', 'Paid'] },
       }).lean(),
     ]);
 
@@ -2025,9 +2043,10 @@ const getDailyCollectionDashboardSummary = async (req, res, next) => {
       totalOutstandingBalancePaise += acc.totalOutstandingPaise || 0;
       totalMissedDays += acc.daysMissed || 0;
 
-      // Check if today is in schedule
-      if (acc.status !== 'COMPLETED' && acc.schedule && acc.schedule.length > 0) {
-        todayExpectedPaise += acc.schedule[0].expectedPaise || 0;
+      // Expected for today: if account is active and has an instalment
+      const st = (acc.status || '').toUpperCase();
+      if (st === 'ACTIVE') {
+        todayExpectedPaise += acc.dailyInstalmentPaise || 0;
       }
     }
 

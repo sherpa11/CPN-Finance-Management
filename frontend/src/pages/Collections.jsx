@@ -16,6 +16,8 @@ import {
 import { formatINR, formatDate, formatDateTime, getStatusBadge } from '../utils/formatters';
 import ReceiptModal from '../components/ReceiptModal';
 import SearchableLoanSelect from '../components/SearchableLoanSelect';
+import { WhatsAppIcon } from '../components/PrintWhatsAppActions';
+import { buildReceiptWhatsAppText, openWhatsAppShare } from '../utils/whatsappShare';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../api';
 
@@ -286,8 +288,20 @@ export default function Collections({ initialLoan }) {
     }
   };
 
+  const handleShareReceiptWhatsApp = async (col) => {
+    try {
+      const res = await api.get(`/collections/${col._id}/receipt`);
+      if (res.data?.success && res.data.receipt) {
+        openWhatsAppShare(buildReceiptWhatsAppText(res.data.receipt, isTamil));
+      }
+    } catch (err) {
+      console.error('Failed to fetch receipt for WhatsApp share', err);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <div className={selectedReceipt ? 'print:hidden space-y-6' : 'space-y-6'}>
       {/* Header and Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <div>
@@ -486,10 +500,17 @@ export default function Collections({ initialLoan }) {
                         <div className="flex items-center justify-end space-x-1.5">
                           <button
                             onClick={() => handleOpenReceipt(col)}
-                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors"
+                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors cursor-pointer"
                             title="View / Print Receipt"
                           >
                             <Printer className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleShareReceiptWhatsApp(col)}
+                            className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                            title="Share Receipt via WhatsApp"
+                          >
+                            <WhatsAppIcon className="w-4 h-4" />
                           </button>
                           {col.status === 'CONFIRMED' && (
                             <>
@@ -912,6 +933,7 @@ export default function Collections({ initialLoan }) {
           </div>
         </div>
       )}
+      </div>
 
       {/* Printable Receipt Modal */}
       {selectedReceipt && (

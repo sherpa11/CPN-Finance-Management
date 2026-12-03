@@ -130,11 +130,14 @@ const getAuditLogs = async (req, res, next) => {
     if (action && action !== 'ALL') query.action = action;
     if (entityType && entityType !== 'ALL') query.entityType = entityType;
 
-    const total = await AuditLog.countDocuments(query);
-    const logs = await AuditLog.find(query)
-      .sort({ timestamp: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
+    const [total, logs] = await Promise.all([
+      AuditLog.countDocuments(query),
+      AuditLog.find(query)
+        .sort({ timestamp: -1 })
+        .skip((page - 1) * limit)
+        .limit(Number(limit))
+        .lean(),
+    ]);
 
     res.json({
       success: true,
